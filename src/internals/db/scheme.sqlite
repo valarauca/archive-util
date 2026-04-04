@@ -1,0 +1,65 @@
+CREATE TABLE inode (
+    ino         INTEGER PRIMARY KEY NOT NULL,
+    nlink       INTEGER NOT NULL,
+    uid         INTEGER NOT NULL,
+    gid         INTEGER NOT NULL,
+    size        INTEGER NOT NULL,
+    is_dir      INTEGER NOT NULL CHECK (is_dir IN (0,1)),
+    is_file     INTEGER NOT NULL CHECK (is_file IN (0,1)),
+    is_symlink  INTEGER NOT NULL CHECK (is_symlink IN (0,1)),
+    is_special  INTEGER NOT NULL CHECK (is_special IN (0,1)),
+    atime       INTEGER NOT NULL,
+    ctime       INTEGER NOT NULL,
+    mtime       INTEGER NOT NULL
+);
+CREATE TABLE path (
+    path        TEXT    NOT NULL,
+    ino         INTEGER NOT NULL REFERENCES inode(ino) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX path_path_uidx ON path(path);
+
+CREATE TABLE blake3 (
+    id      INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    hash    BLOB    NOT NULL
+);
+CREATE UNIQUE INDEX blake3_hash_uidx ON blake3(hash);
+
+
+CREATE TABLE twox (
+    hash      INTEGER NOT NULL PRIMARY KEY
+);
+
+CREATE TABLE extent (
+    start         INTEGER PRIMARY KEY NOT NULL,
+    size          INTEGER NOT NULL,
+    is_compressed INTEGER NOT NULL CHECK (is_compressed IN (0,1)),
+    is_encrypted  INTEGER NOT NULL CHECK (is_encrypted  IN (0,1)),
+    is_shared     INTEGER NOT NULL CHECK (is_shared     IN (0,1)),
+    is_last       INTEGER NOT NULL CHECK (is_last       IN (0,1))
+);
+
+CREATE TABLE extent_inode (
+    extent_start INTEGER NOT NULL REFERENCES extent(start) ON DELETE CASCADE,
+    ino          INTEGER NOT NULL REFERENCES inode(ino) ON DELETE CASCADE,
+    PRIMARY KEY (extent_start, ino)
+);
+CREATE TABLE extent_blake3 (
+    extent_start INTEGER NOT NULL REFERENCES extent(start) ON DELETE CASCADE,
+    blake3_id    INTEGER NOT NULL REFERENCES blake3(id),
+    PRIMARY KEY (extent_start, blake3_id)
+);
+CREATE TABLE inode_blake3 (
+    ino         INTEGER NOT NULL REFERENCES inode(ino) ON DELETE CASCADE,
+    blake3_id   INTEGER NOT NULL REFERENCES blake3(id),
+    PRIMARY KEY (ino, blake3_id)
+);
+CREATE TABLE extent_twox (
+    extent_start INTEGER NOT NULL REFERENCES extent(start) ON DELETE CASCADE,
+    twox_hash    INTEGER NOT NULL REFERENCES twox(hash),
+    PRIMARY KEY (extent_start, twox_hash)
+);
+CREATE TABLE inode_twox (
+    ino         INTEGER NOT NULL REFERENCES inode(ino) ON DELETE CASCADE,
+    twox_hash   INTEGER NOT NULL REFERENCES twox(hash),
+    PRIMARY KEY (ino, twox_hash)
+);
