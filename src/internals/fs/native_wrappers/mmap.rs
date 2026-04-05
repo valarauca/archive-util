@@ -1,5 +1,5 @@
 use std::{
-	ops::{Range,Deref},
+	ops::{Range},
 	os::unix::io::AsRawFd,
 	sync::{OnceLock},
 	fs::File,
@@ -8,7 +8,7 @@ use std::{
 
 static PAGE_SIZE: OnceLock<usize> = OnceLock::new();
  
-fn page_size() -> usize {
+pub fn page_size() -> usize {
     *PAGE_SIZE.get_or_init(|| unsafe { libc::sysconf(libc::_SC_PAGESIZE) as usize })
 }
 
