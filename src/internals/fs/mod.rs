@@ -1,2 +1,2 @@
 
-pub mod digest;
+pub mod native_wrappers;

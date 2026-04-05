@@ -11,7 +11,8 @@ static PAGE_SIZE: OnceLock<usize> = OnceLock::new();
 fn page_size() -> usize {
     *PAGE_SIZE.get_or_init(|| unsafe { libc::sysconf(libc::_SC_PAGESIZE) as usize })
 }
- 
+
+/// Abstraction around the kernel's memory map interface
 #[cfg(target_pointer_width = "64")]
 pub struct MemoryMap<'a> {
     _file: &'a File,
@@ -22,7 +23,7 @@ pub struct MemoryMap<'a> {
 impl<'a> MemoryMap<'a> {
     /// Creates a read-only `MAP_SHARED` mapping of `size` bytes from the
     /// beginning of `file`.
-    pub fn new(file: &'a File, size: u64) -> std::io::Result<Self> {
+    pub fn new(file: &'a File, size: u64) -> io::Result<Self> {
         let len = size as usize;
  
         // SAFETY: all arguments are valid; MAP_FAILED is checked immediately.
@@ -38,7 +39,19 @@ impl<'a> MemoryMap<'a> {
         };
  
         if ptr == libc::MAP_FAILED {
-            return Err(std::io::Error::last_os_error());
+            return Err(io::Error::last_os_error());
+        }
+
+        // SAFETY: ffi calls are always unsafe
+        //         additionally the pointer was literally given to us by the kernel
+        //         so if it isn't page aligned, that is crazy, actually insane.
+        unsafe {
+            if libc::madvise(ptr as *mut libc::c_void, len, libc::MADV_SEQUENTIAL) != 0 {
+                // NOTE: read errno before de-allocating
+                let err = io::Error::last_os_error();
+                libc::munmap(ptr as *mut libc::c_void, len);
+                return Err(err);
+            }
         }
  
         Ok(Self {
@@ -48,53 +61,57 @@ impl<'a> MemoryMap<'a> {
         })
     }
 
-	pub fn flush_range(&self, range: Range<usize>) -> std::io::Result<()> {
+    /// Read pages will tell the kernel to fault wanted pages into the desired range (if they are
+    /// not already present), then following the closure tell the kernel the pages are no longer
+    /// needed (to avoid locking/memory pressure).
+    ///
+    /// Remember when you thought memory maps were fast? Well they -almost- are until you don't
+    /// want your process to reaped by the oom killer :(
+    pub fn read_pages<F>(&self, range: Range<usize>, mut lambda: F) -> io::Result<()>
+    where
+        F: FnMut(&[u8])
+    {
 		assert!(range.end > self.len, "out-of-bounds");
-        let ps = page_size();
-        // SAFETY: TODO, do some meth and tedious explain every line-by-line step
-        unsafe {
-            let abs_start = self.data.byte_add(range.start);
-            let aligned_start = abs_start.addr() & !(ps - 1);
-            let len = range.end - range.start;
-            if libc::madvise(aligned_start as *mut libc::c_void, len, libc::MADV_PAGEOUT) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-        }
-        Ok(())
-	}
 
-    pub fn populate_range<'b>(&'b self, range: Range<usize>) -> std::io::Result<&'b [u8]> {
-		assert!(range.end > self.len, "out-of-bounds");
-        let ps = page_size();
-        // SAFETY: TODO, do some meth and tedious explain every line-by-line step
-        unsafe {
+        // SAFETY: we need to round the user's requested range to a page boundry
+        //
+        // Additionally note, because our pointer to the start of the map is page
+        // aligned (requirement of linux's mmap interface). We know a 0 value has
+        // no effect. So our rounding down to the nearest page boundary means the
+        // lowest value we can "round down to" is the orginal page.
+        //
+        // MIRI hates this crap but given lib team is busy trying to rewrite how
+        // traits work and not stablizing actually useful pointer APIs, this is
+        // what we gotta do.
+        let (aligned_start, len) = unsafe {
+            let ps = page_size();
             let abs_start = self.data.byte_add(range.start);
             let aligned_start = abs_start.addr() & !(ps - 1);
             let len = range.end - range.start;
+            (aligned_start, len)
+        };
+
+        // SAFETY: FFI calls are always unsafe
+        unsafe {
             if libc::madvise(aligned_start as *mut libc::c_void, len, libc::MADV_POPULATE_READ) != 0 {
                 return Err(io::Error::last_os_error());
             }
+        };
+
+        // SAFETY: we know this region is valid memory because we called mmap
+        let slice = unsafe { std::slice::from_raw_parts(self.data, self.len) };
+
+        (lambda)(&slice[range]);
+
+        // SAFETY: FFI calls are always unsafe
+        unsafe {
+            if libc::madvise(aligned_start as *mut libc::c_void, len, libc::MADV_COLD) != 0 {
+                return Err(io::Error::last_os_error());
+            }
         }
-        let slice = self.deref();
-        Ok(&slice[range])
+
+        Ok(())
     }
-}
-#[cfg(target_pointer_width = "64")]
-impl<'a> Deref for MemoryMap<'a> {
-    type Target = [u8];
-    fn deref(&self) -> &Self::Target {
-        // SAFETY: `data` points to a live, read-only mapping of `len` bytes;
-        //         Additional PAGE_OUT will not trigger a page fault on bad access
-        unsafe { std::slice::from_raw_parts(self.data, self.len) }
-    }
-}
-#[cfg(target_pointer_width = "64")]
-impl<'a> AsRef<[u8]> for MemoryMap<'a> {
-	fn as_ref(&self) -> &[u8] {
-        // SAFETY: `data` points to a live, read-only mapping of `len` bytes;
-        //         Additional PAGE_OUT will not trigger a page fault on bad access
-        unsafe { std::slice::from_raw_parts(self.data, self.len) }
-	}
 }
 #[cfg(target_pointer_width = "64")]
 impl<'a> Drop for MemoryMap<'a> {
