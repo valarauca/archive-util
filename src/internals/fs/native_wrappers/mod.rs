@@ -1,5 +1,4 @@
 
-pub mod traits;
 mod fsstat;
 mod reflink;
 mod extents;
@@ -8,7 +7,7 @@ mod mmap;
 mod copy_file_range;
 mod limits;
 
-pub use self::fsstat::{FSKind,StatFS,get_fs_stats};
+pub use self::fsstat::{get_fs_info};
 pub use self::reflink::{reflink};
 pub use self::extents::{Extent,read_extents,FileMap,ExtentInfo};
 pub use self::fie_clone::{clone_ranges};

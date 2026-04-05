@@ -31,14 +31,13 @@ pub struct SystemInfo {
 impl SystemInfo {
 
     pub fn new() -> io::Result<Self> {
-
         let page_size = page_size();
-
         let (fd_in_use, fd_total) = fd_usage()?;
+        let (rss_in_use, rss_total) = rss_usage()?;
+
         let free_fds: usize = min(2,fd_total.saturating_sub(fd_in_use));
         let fd_limit = Arc::new(Semaphore::new(std::cmp::max(Semaphore::MAX_PERMITS, free_fds)));
 
-        let (rss_in_use, rss_total) = rss_usage()?;
         let usable_ram = min(2,min(512 * 1024, rss_total.saturating_sub(rss_in_use)) / page_size);
         let mem_limit = Arc::new(Semaphore::new(std::cmp::max(Semaphore::MAX_PERMITS, usable_ram as usize)));
 

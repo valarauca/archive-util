@@ -20,7 +20,7 @@ use crate::internals::{
     },
 };
 
-/// Copies one file to another
+/// Creates a copy of a file
 ///
 /// Respects file system descriptor limit via the `limits` API.
 ///
@@ -32,7 +32,7 @@ use crate::internals::{
 /// (e.g.: doing both stat checks at once, opening files at the same time, etc.)
 /// to permit better parallism behind the scenes.
 ///
-pub async fn copy_file(
+pub async fn create_copy_file(
     src: &Path,
     dst: &Path,
     limits: &SystemInfo,
