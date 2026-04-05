@@ -1,8 +1,15 @@
 use std::{
 	os::unix::fs::MetadataExt,
 };
+use rusqlite::{
+	//params,
+	Transaction,
+	Result,
+	types::{ToSql, ToSqlOutput},
+    OptionalExtension
+};
 
-#[derive(Clone, Debug, PartialEq, PartialOrd, Eq, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Eq, Ord, Hash)]
 pub enum FSMagic {
     Btrfs,
     Cifs,
@@ -74,12 +81,25 @@ impl From<FSMagic> for i64 {
     }
 }
 
+impl ToSql for FSMagic {
+	fn to_sql(&self) -> Result<ToSqlOutput<'_>, rusqlite::Error> {
+		let value: i64 = (*self).into();
+		Ok(ToSqlOutput::from(value))
+	}
+}
+
 /// Dev is a primary key into the `fs` table
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
 pub struct Dev(u64);
 impl Dev {
 	pub fn new<M: MetadataExt>(metadata: &M) -> Self {
-		Self(metadata.dev())	
+		Self(metadata.dev())
+	}
+}
+
+impl ToSql for Dev {
+	fn to_sql(&self) -> Result<ToSqlOutput<'_>, rusqlite::Error> {
+		Ok(ToSqlOutput::from(self.0 as i64))
 	}
 }
 
@@ -87,38 +107,213 @@ impl Dev {
 ///
 /// This version is normalized to work with the db table
 #[derive(Clone,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
+#[cfg(target_pointer_width = "64")]
 pub struct StatFS {
     pub dev: Dev,
     pub magic: FSMagic,
-	pub block_size: u64,
-	pub blocks_used: u64,
-	pub blocks_free: u64,
-	pub inodes_used: u64,
-	pub inodes_free: u64,
-	pub flags: u64,
+	pub block_size: isize,
+	pub blocks_used: isize,
+	pub blocks_free: isize,
+	pub inodes_used: isize,
+	pub inodes_free: isize,
+	pub flags: isize,
 	pub supports_reflink: bool,
 	pub supports_fieclone: bool,
 }
 impl StatFS {
 	/// Construct an internal statsfs structure.
+    #[cfg(target_pointer_width = "64")]
 	pub fn new<M: MetadataExt>(metadata: &M, stats: &libc::statfs64, reflink: bool, fieclone: bool) -> Self {
 		Self {
 			dev: Dev::new(metadata),
 			magic: FSMagic::from(stats.f_type),
-			block_size: stats.f_bsize as u64,
-			blocks_free: stats.f_bfree as u64,
-			blocks_used: stats.f_blocks as u64,
-			inodes_used: stats.f_files as u64,
-			inodes_free: stats.f_ffree as u64,
-			flags: stats.f_flags as u64,
+			block_size: stats.f_bsize as isize,
+			blocks_free: stats.f_bfree as isize,
+			blocks_used: stats.f_blocks as isize,
+			inodes_used: stats.f_files as isize,
+			inodes_free: stats.f_ffree as isize,
+			flags: stats.f_flags as isize,
 			supports_reflink: reflink,
 			supports_fieclone: fieclone,
 		}
 	}
 }
 
-/// Will update an FS
-pub fn insert_or_update_fs(t: &mut Transaction, statfs: &StatFS) -> Result<()> {
-	const QUERY: &'static str = r#"insert into 
+/// Check if a file system supports reflink
+pub fn supports_reflink(t: &Transaction, dev: &Dev) -> Result<Option<bool>> {
+    t.query_row("select supports_reflink from fs where dev = ?1",(dev,),|r| Ok(r.get::<_,bool>(0)?)).optional()
 }
 
+/// Check if a file system support fieclone (extent deduplication)
+pub fn supports_fieclone(t: &Transaction, dev: &Dev) -> Result<Option<bool>> {
+    t.query_row("select supports_fieclone from fs where dev = ?1",(dev,),|r| Ok(r.get::<_,bool>(0)?)).optional()
+}
+
+/// Update the FS signified by `dev`.
+pub fn insert_or_update_fs(t: &Transaction, statfs: &StatFS) -> Result<()> {
+	t.execute(
+		"insert into fs (dev, magic, block_size, blocks_used, blocks_free, blocks_total, inodes_used, inodes_free, supports_reflink, supports_fieclone, flags)
+		 values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+		 on conflict(dev) do update set
+		   magic = excluded.magic,
+		   block_size = excluded.block_size,
+		   blocks_used = excluded.blocks_used,
+		   blocks_free = excluded.blocks_free,
+		   blocks_total = excluded.blocks_total,
+		   inodes_used = excluded.inodes_used,
+		   inodes_free = excluded.inodes_free,
+		   supports_reflink = excluded.supports_reflink,
+		   supports_fieclone = excluded.supports_fieclone,
+		   flags = excluded.flags",
+           (
+			&statfs.dev,
+			&statfs.magic,
+			&statfs.block_size,
+			0isize,
+			&statfs.blocks_free,
+			&statfs.blocks_used,
+			&statfs.inodes_used,
+			&statfs.inodes_free,
+			&statfs.supports_reflink,
+			&statfs.supports_fieclone,
+			&statfs.flags,
+           )
+	)?;
+	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use rusqlite::{Connection,params};
+
+	fn setup_db() -> Connection {
+		let conn = Connection::open_in_memory().unwrap();
+		conn.execute_batch(include_str!("../schema.sql")).unwrap();
+		conn
+	}
+
+	#[test]
+	fn test_insert_fs() {
+		let conn = setup_db();
+		let tx = conn.unchecked_transaction().unwrap();
+
+		let statfs = StatFS {
+			dev: Dev(123),
+			magic: FSMagic::Ext4,
+			block_size: 4096,
+			blocks_used: 1000,
+			blocks_free: 500,
+			inodes_used: 100,
+			inodes_free: 50,
+			flags: 0,
+			supports_reflink: true,
+			supports_fieclone: false,
+		};
+
+		insert_or_update_fs(&tx, &statfs).unwrap();
+
+		let count: i64 = tx.query_row(
+			"select count(*) from fs where dev = ?1",
+			params![&statfs.dev],
+			|row| row.get(0),
+		).unwrap();
+
+		assert_eq!(count, 1);
+	}
+
+	#[test]
+	fn test_update_fs() {
+		let conn = setup_db();
+		let tx = conn.unchecked_transaction().unwrap();
+
+		let statfs1 = StatFS {
+			dev: Dev(123),
+			magic: FSMagic::Ext4,
+			block_size: 4096,
+			blocks_used: 1000,
+			blocks_free: 500,
+			inodes_used: 100,
+			inodes_free: 50,
+			flags: 0,
+			supports_reflink: true,
+			supports_fieclone: false,
+		};
+
+		insert_or_update_fs(&tx, &statfs1).unwrap();
+
+		let statfs2 = StatFS {
+			dev: Dev(123),
+			magic: FSMagic::Ext4,
+			block_size: 4096,
+			blocks_used: 2000,
+			blocks_free: 1500,
+			inodes_used: 200,
+			inodes_free: 150,
+			flags: 1,
+			supports_reflink: false,
+			supports_fieclone: true,
+		};
+
+		insert_or_update_fs(&tx, &statfs2).unwrap();
+
+		let count: i64 = tx.query_row(
+			"select count(*) from fs where dev = ?1",
+			params![&statfs2.dev],
+			|row| row.get(0),
+		).unwrap();
+
+		assert_eq!(count, 1);
+
+		let blocks_total: i64 = tx.query_row(
+			"select blocks_total from fs where dev = ?1",
+			params![&statfs2.dev],
+			|row| row.get(0),
+		).unwrap();
+
+		assert_eq!(blocks_total, 2000);
+	}
+
+	#[test]
+	fn test_different_devs() {
+		let conn = setup_db();
+		let tx = conn.unchecked_transaction().unwrap();
+
+		let statfs1 = StatFS {
+			dev: Dev(123),
+			magic: FSMagic::Ext4,
+			block_size: 4096,
+			blocks_used: 1000,
+			blocks_free: 500,
+			inodes_used: 100,
+			inodes_free: 50,
+			flags: 0,
+			supports_reflink: true,
+			supports_fieclone: false,
+		};
+
+		let statfs2 = StatFS {
+			dev: Dev(456),
+			magic: FSMagic::Xfs,
+			block_size: 4096,
+			blocks_used: 2000,
+			blocks_free: 1000,
+			inodes_used: 200,
+			inodes_free: 100,
+			flags: 0,
+			supports_reflink: false,
+			supports_fieclone: true,
+		};
+
+		insert_or_update_fs(&tx, &statfs1).unwrap();
+		insert_or_update_fs(&tx, &statfs2).unwrap();
+
+		let count: i64 = tx.query_row(
+			"select count(*) from fs",
+			params![],
+			|row| row.get(0),
+		).unwrap();
+
+		assert_eq!(count, 2);
+	}
+}
