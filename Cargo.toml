@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 blake3 = { version = "1.8.4", features = ["prefer_intrinsics"] }
 chrono = "0.4.44"
-sqlx = { version = "0.8.6", features = ["sqlite", "runtime-tokio"] }
+libc = "0.2.184"
+sqlx = { version = "0.8.6", features = ["sqlite"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 twox-hash = "2.1.2"
