@@ -5,7 +5,8 @@ use rusqlite::{
 	Transaction,
 	Result,
     types::{ToSqlOutput, FromSql, FromSqlError, ValueRef, ToSql},
-    OptionalExtension
+    OptionalExtension,
+    Statement,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Eq, Ord, Hash)]
@@ -140,6 +141,65 @@ impl StatFS {
 			supports_fieclone: fieclone,
 		}
 	}
+}
+
+pub struct FSSupportsReflink<'a>(Statement<'a>);
+impl<'a> FSSupportsReflink<'a> {
+    pub fn new(tx: &'a Transaction) -> rusqlite::Result<Self> {
+        Ok(Self(tx.prepare("select supports_reflink from fs where dev = ?1")?))
+    }
+    pub fn exec(&mut self, dev: &Dev) -> rusqlite::Result<Option<bool>> {
+        self.0.clear_bindings();
+        self.0.query_one((dev,), |r| Ok(r.get::<_,bool>(0)?)).optional()
+    }
+}
+
+pub struct FSSupportsFIEMap<'a>(Statement<'a>);
+impl<'a> FSSupportsFIEMap<'a> {
+    pub fn new(tx: &'a Transaction) -> rusqlite::Result<Self> {
+        Ok(Self(tx.prepare("select supports_fieclone from fs where dev = ?1")?))
+    }
+    pub fn exec(&mut self, dev: &Dev) -> rusqlite::Result<Option<bool>> {
+        self.0.clear_bindings();
+        self.0.query_one((dev,), |r| Ok(r.get::<_,bool>(0)?)).optional()
+    }
+}
+
+pub struct UpsertFS<'a>(Statement<'a>);
+impl<'a> UpsertFS<'a> {
+    pub fn new(tx: &'a Transaction) -> rusqlite::Result<Self> {
+        Ok(Self(tx.prepare(r#"
+insert into fs (dev, magic, block_size, blocks_used, blocks_free, blocks_total, inodes_used, inodes_free, supports_reflink, supports_fieclone, flags)
+values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+on conflict(dev) do update set
+    magic = excluded.magic,
+    block_size = excluded.block_size,
+    blocks_used = excluded.blocks_used,
+    blocks_free = excluded.blocks_free,
+    blocks_total = excluded.blocks_total,
+    inodes_used = excluded.inodes_used,
+    inodes_free = excluded.inodes_free,
+    supports_reflink = excluded.supports_reflink,
+    supports_fieclone = excluded.supports_fieclone,
+    flags = excluded.flags"#)?))
+    }
+    pub fn exec(&mut self, statfs: &StatFS) -> rusqlite::Result<()> {
+        self.0.clear_bindings();
+        self.0.execute((
+			&statfs.dev,
+			&statfs.magic,
+			&statfs.block_size,
+			0isize,
+			&statfs.blocks_free,
+			&statfs.blocks_used,
+			&statfs.inodes_used,
+			&statfs.inodes_free,
+			&statfs.supports_reflink,
+			&statfs.supports_fieclone,
+			&statfs.flags,
+           ))?;
+        Ok(())
+    }
 }
 
 /// Check if a file system supports reflink

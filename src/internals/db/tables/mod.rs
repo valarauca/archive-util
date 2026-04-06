@@ -5,13 +5,14 @@ use std::{
 pub mod checksums;
 use self::checksums::{UpsertChecksum,ChecksumPK,ChecksumData};
 pub mod fs;
+use self::fs::{FSSupportsReflink,FSSupportsFIEMap,UpsertFS};
 pub mod path;
 use self::path::{UpsertPath,PathPK};
 pub mod inode;
-use self::inode::{SetInodeChecksum,UpsertInode,SetInodePath};
+use self::inode::{SetInodeChecksum,UpsertInode,SetInodePath,LookupInodeChecksum};
 pub mod traits;
 
-
+/*
 /// Creates a type safe interface to interact with the underlying database
 pub struct DatabaseOps<'a> {
     upsert_checksum: UpsertChecksum<'a>,
@@ -19,6 +20,10 @@ pub struct DatabaseOps<'a> {
     upsert_inode: UpsertInode<'a>,
     set_file_checksum: SetInodeChecksum<'a>,
     set_file_path: SetInodePath<'a>,
+    upsert_fs: UpsertFS<'a>,
+    fs_supports_fiemap: FSSupportsFIEMap<'a>,
+    fs_supports_reflink: FSSupportsReflink<'a>,
+    lookup_inode_checksum: LookupInodeChecksum<'a>
 }
 impl<'a> DatabaseOps<'a> {
 
@@ -28,12 +33,19 @@ impl<'a> DatabaseOps<'a> {
         let upsert_inode = UpsertInode::new(tx)?;
         let set_file_checksum = SetInodeChecksum::new(tx)?;
         let set_file_path = SetInodePath::new(tx)?;
+        let fs_supports_reflink = FSSupportsReflink::new(tx)?;
+        let fs_supports_fiemap = FSSupportsFIEMap::new(tx)?;
+        let upsert_fs = UpsertFS::new(tx)?;
+        let lookup_inode_checksum = LookupInodeChecksum::new(tx)?;
         Ok(Self {
             upsert_checksum,
             upsert_path,
             upsert_inode,
             set_file_checksum,
             set_file_path,
+            fs_supports_reflink,
+            fs_supports_fiemap,
+            upsert_fs,
         })
     }
 
@@ -75,3 +87,4 @@ impl<'a> DatabaseOps<'a> {
         Ok(())
     }
 }
+*/

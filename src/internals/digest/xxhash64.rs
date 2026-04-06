@@ -3,7 +3,7 @@ use std::hash::{Hasher};
 
 use twox_hash::xxhash64::{Hasher as TwoXHasher};
 
-use crate::internals::db::tables::checksums::{ChecksumData};
+use crate::internals::db::tables::checksums::{ChecksumData,ChecksumKind};
 
 use super::ChecksumHasher;
 
@@ -14,9 +14,14 @@ const XXHASH64_FIXED_SEED: u64 = 0xABAD1DEA;
 pub struct XXHash64Wrapper( TwoXHasher );
 
 impl ChecksumHasher for XXHash64Wrapper {
+    type ChecksumKind = ChecksumKind;
 
     fn new() -> Self {
         XXHash64Wrapper ( TwoXHasher::with_seed(XXHASH64_FIXED_SEED) )
+    }
+
+    fn kind() -> Self::ChecksumKind {
+        ChecksumKind::XXHash64
     }
 
     fn update(&mut self, data: &[u8]) {

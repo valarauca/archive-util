@@ -3,12 +3,13 @@ use std::{
 };
 use rusqlite::{
     types::{ToSqlOutput, FromSql, FromSqlError, ValueRef, ToSql},
-    params,
-    Transaction,
-    Statement,
+    params, OptionalExtension, Transaction, Statement,
 };
-use super::{fs::{Dev}, checksums::{ChecksumPK}, path::{PathPK}};
-use crate::internals::time::{PackedTime};
+use super::{fs::{Dev}, checksums::{ChecksumPK,ChecksumData}, path::{PathPK}};
+use crate::internals::{
+	time::{PackedTime},
+	digest::{ChecksumHasher},
+};
 
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
 pub struct Ino(u64);
@@ -134,4 +135,29 @@ ino = ?3"#)?))
         self.0.execute( (cpk, fid.dev(), fid.ino(), ) )?;
         Ok(())
     }
+}
+
+pub struct LookupInodeChecksum<'a>(Statement<'a>);
+impl<'a> LookupInodeChecksum<'a> {
+    pub fn new(tx: &'a Transaction) -> rusqlite::Result<Self> {
+        Ok(Self(tx.prepare(r#"
+SELECT c.data, c.kind
+FROM file_hashes AS f
+JOIN inode AS i
+  ON i.dev = f.dev
+ AND i.ino = f.ino
+JOIN checksum_data AS c
+  ON c.id = f.checksum_id
+WHERE f.dev = ?1
+  AND f.ino = ?2
+  AND c.kind = ?3
+  AND i.hash_data_dirty = 0"#)?))
+    }
+
+	pub fn exec<C: ChecksumHasher>(&mut self, fid: Fid) -> rusqlite::Result<Option<ChecksumData>> {
+        self.0.clear_bindings();
+        self.0.query_one( (fid.dev(), fid.ino(), C::kind(),), |row| -> rusqlite::Result<ChecksumData> {
+            ChecksumData::try_from(row)
+        }).optional()
+	}
 }

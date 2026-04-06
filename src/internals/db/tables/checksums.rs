@@ -4,13 +4,24 @@ use rusqlite::{
     Statement,
 };
 
+#[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
+#[repr(i64)]
+pub enum ChecksumKind {
+    XXHash64 = 1,
+    Blake3 = 2,
+}
+impl ToSql for ChecksumKind {
+    fn to_sql(&self) -> Result<ToSqlOutput<'_>, rusqlite::Error> {
+        Ok(ToSqlOutput::from(*self as i64))
+    }
+}
+
 /// Stores checksum data
 #[derive(Clone,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
 pub enum ChecksumData {
     XXHash64([u8;8]),
     Blake3([u8;32]),
 }
-
 impl ChecksumData {
     fn kind(&self) -> i64 {
         match self {
@@ -26,10 +37,20 @@ impl ChecksumData {
         }
     }
 }
-
-impl FromSql for ChecksumData {
-    fn column_result(_value: ValueRef<'_>) -> Result<Self, FromSqlError> {
-        Err(FromSqlError::InvalidType)
+impl std::convert::TryFrom<&rusqlite::Row<'_>> for ChecksumData {
+    type Error = rusqlite::Error;
+    fn try_from(r: &rusqlite::Row<'_>) -> Result<Self,Self::Error> {
+        match r.get::<_,i64>("checksum_kind")? {
+            1 => {
+                Ok(ChecksumData::XXHash64(r.get::<_,[u8;8]>("checksum_data")?))
+            }
+            2 => {
+                Ok(ChecksumData::Blake3(r.get::<_,[u8;32]>("checksum_data")?))
+            }
+            y => {
+                Err(rusqlite::Error::FromSqlConversionFailure(0,rusqlite::types::Type::Integer, format!("checksum_kind = {} is nonsense", y).into()))
+            }
+        }
     }
 }
 

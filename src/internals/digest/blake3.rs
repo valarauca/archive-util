@@ -1,7 +1,7 @@
 
 use blake3::{Hasher as Blake3Hasher};
 
-use crate::internals::db::tables::checksums::{ChecksumData};
+use crate::internals::db::tables::checksums::{ChecksumData,ChecksumKind};
 
 use super::ChecksumHasher;
 
@@ -9,9 +9,17 @@ pub struct Blake3Wrapper ( Blake3Hasher );
 
 impl ChecksumHasher for Blake3Wrapper {
 
+    type ChecksumKind = ChecksumKind;
+
     fn new() -> Self {
         Blake3Wrapper ( Blake3Hasher::new() )
     }
+
+    fn kind() -> Self::ChecksumKind {
+        ChecksumKind::Blake3
+    }
+
+
 
     fn update(&mut self, data: &[u8]) {
         self.0.update(data);
