@@ -2,10 +2,9 @@ use std::{
 	os::unix::fs::MetadataExt,
 };
 use rusqlite::{
-	//params,
 	Transaction,
 	Result,
-	types::{ToSql, ToSqlOutput},
+    types::{ToSqlOutput, FromSql, FromSqlError, ValueRef, ToSql},
     OptionalExtension
 };
 
@@ -96,11 +95,15 @@ impl Dev {
 		Self(metadata.dev())
 	}
 }
-
 impl ToSql for Dev {
 	fn to_sql(&self) -> Result<ToSqlOutput<'_>, rusqlite::Error> {
 		Ok(ToSqlOutput::from(self.0 as i64))
 	}
+}
+impl FromSql for Dev {
+    fn column_result(value: ValueRef<'_>) -> Result<Self, FromSqlError> {
+        value.as_i64().map(|x| Dev( x as u64))
+    }
 }
 
 /// StatFS is a semi-normalized field of the `statfs64` structure on modern linux

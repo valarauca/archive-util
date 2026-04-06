@@ -23,6 +23,7 @@ pub struct FSInfo {
 
 #[derive(Clone)]
 pub struct SystemInfo {
+    hash_tasks: Arc<Semaphore>,
     fd_limit: Arc<Semaphore>,
     mem_limit: Arc<Semaphore>,
     fs_cache: Arc<RwLock<BTreeMap<Dev,FSInfo>>>,
@@ -30,20 +31,24 @@ pub struct SystemInfo {
 }
 impl SystemInfo {
 
-    pub fn new() -> io::Result<Self> {
+    pub fn new(hash_tasks: usize) -> io::Result<Self> {
         let page_size = page_size();
+
+        let hashers: usize = min(1, hash_tasks);
+        let hash_tasks = Arc::new(Semaphore::new(min(Semaphore::MAX_PERMITS, hashers)));
+
         let (fd_in_use, fd_total) = fd_usage()?;
         let (rss_in_use, rss_total) = rss_usage()?;
 
         let free_fds: usize = min(2,fd_total.saturating_sub(fd_in_use));
-        let fd_limit = Arc::new(Semaphore::new(std::cmp::max(Semaphore::MAX_PERMITS, free_fds)));
+        let fd_limit = Arc::new(Semaphore::new(min(Semaphore::MAX_PERMITS, free_fds)));
 
         let usable_ram = min(2,min(512 * 1024, rss_total.saturating_sub(rss_in_use)) / page_size);
         let mem_limit = Arc::new(Semaphore::new(std::cmp::max(Semaphore::MAX_PERMITS, usable_ram as usize)));
 
         let fs_cache = Arc::new(RwLock::new(BTreeMap::new()));
 
-        Ok(Self { page_size, fs_cache, mem_limit, fd_limit })
+        Ok(Self { page_size, fs_cache, mem_limit, fd_limit, hash_tasks })
     }
 
     /// Cache information about a file system
@@ -56,6 +61,11 @@ impl SystemInfo {
     pub async fn get_fs_info(&self, dev: Dev) -> Option<FSInfo>  {
         let guard = self.fs_cache.clone().read_owned().await;
         guard.get(&dev).cloned()
+    }
+
+    /// Returns a permit that leases the ability to file hashing
+    pub async fn acquire_hasher_permit(&self) -> OwnedSemaphorePermit {
+        self.hash_tasks.clone().acquire_owned().await.unwrap()
     }
 
     /// For managing open file descriptors

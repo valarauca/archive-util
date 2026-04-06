@@ -23,8 +23,8 @@ pub struct MemoryMap<'a> {
 impl<'a> MemoryMap<'a> {
     /// Creates a read-only `MAP_SHARED` mapping of `size` bytes from the
     /// beginning of `file`.
-    pub fn new(file: &'a File, size: u64) -> io::Result<Self> {
-        let len = size as usize;
+    pub fn new(file: &'a File, size: usize) -> io::Result<Self> {
+        let len = size;
  
         // SAFETY: all arguments are valid; MAP_FAILED is checked immediately.
         let ptr = unsafe {

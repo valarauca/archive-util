@@ -6,6 +6,7 @@ mod fie_clone;
 mod mmap;
 mod copy_file_range;
 mod limits;
+mod checksums;
 
 pub use self::fsstat::{get_fs_info};
 pub use self::reflink::{reflink};
@@ -14,3 +15,4 @@ pub use self::fie_clone::{clone_ranges};
 pub use self::mmap::{MemoryMap,page_size};
 pub use self::limits::{fd_usage,rss_usage};
 pub use self::copy_file_range::{copy_file};
+

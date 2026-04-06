@@ -1,5 +1,5 @@
 
-use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc, Local};
 
 const YEAR_SHIFT:   u64 = 50;
 const MONTH_SHIFT:  u64 = 46;
@@ -17,6 +17,11 @@ const SECOND_MASK: u64 = 0x003F; //  6 bits
 const SUBSEC_MASK: u64 = 0x00FF_FFFF; // 24 bits
 
 const NANOS_PER_TICK: u32 = 100;
+
+pub fn now() -> u64 {
+    let utc = DateTime::<Utc>::from(Local::now());
+    datetime_to_packed(utc).unwrap()
+}
 
 pub fn datetime_to_packed(dt: DateTime<Utc>) -> Result<u64, &'static str> {
     let year = dt.year();
