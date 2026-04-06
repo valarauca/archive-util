@@ -66,8 +66,6 @@ CREATE TABLE IF NOT EXISTS extent (
   is_encrypted integer not null check (is_encrypted in (0,1)),
   is_shared integer not null check (is_shared in (0,1)),
   is_last integer not null check (is_last in (0,1)),
-  last_updated integer not null,
-  hash_data_dirty integer not null check (hash_data_dirty in (0,1)),
   primary key (start,dev)
 );
 create index if not exists extent_start_lookup on extent(start);
@@ -77,11 +75,6 @@ CREATE TABLE IF NOT EXISTS extent_relationship (
   extent_start integer not null,
   dev integer not null references fs(dev) on delete cascade,
   ino integer not null,
-  
-  -- when was this relationship created
-  -- if the informatin is in this extent is "good"
-  last_updated integer not null,
-  is_dirty integer not null check (is_dirty in (0,1)),
 
   -- holds a half open range, purely for convience
   logical_start integer not null,
@@ -92,19 +85,6 @@ CREATE TABLE IF NOT EXISTS extent_relationship (
   foreign key (extent_start,dev) references extent(start,dev) on delete cascade,
   primary key (extent_start, dev, ino)
 );
-CREATE TRIGGER inode_mark_dirty
-AFTER UPDATE ON inode
-WHEN 
-    NEW.hash_data_dirty = 1
-    AND 
-    OLD.hash_data_dirty != 1
-BEGIN
-    DELETE FROM file_hashes where ino = NEW.ino and dev = NEW.dev;
-    UPDATE extent_relationship SET
-      is_dirty = 1,
-      last_updated = NEW.last_updated
-    where ino = NEW.ino and dev = NEW.dev;
-END;
 
 
 create table if not exists checksum_data (
@@ -128,8 +108,6 @@ create table if not exists file_hashes (
     checksum_id integer not null references checksum_data(id) on delete cascade,
     dev integer not null references fs(dev) on delete cascade,
     ino integer not null,
-    -- when was this relationship created
-    last_updated integer not null,
     foreign key (ino,dev) references inode(ino,dev) on delete cascade,
     unique(checksum_id, dev, ino)
 );
@@ -147,3 +125,61 @@ create table if not exists symlink_info (
     foreign key (target_ino,target_dev) REFERENCES inode(ino,dev) on delete set NULL,
     primary key (own_ino,own_dev)
 );
+
+/*
+ * Triggered
+ * 
+ * Complex M:N relationships require complex update schemanics
+ * Namely when invalidating data we have to invalidate related data.
+ *
+ */
+
+-- When an inode goes from clean -> dirty flush any hashes
+CREATE TRIGGER IF NOT EXISTS inode_mark_dirty
+AFTER UPDATE ON inode
+WHEN 
+    NEW.hash_data_dirty = 1 AND OLD.hash_data_dirty <> 1
+BEGIN
+    DELETE FROM file_hashes where ino = NEW.ino and dev = NEW.dev;
+    DELETE FROM extent_relationship where ino = NEW.ino and dev = NEW.dev;
+END;
+
+-- if a file hash is deleted which orphans a hash value, purge it
+CREATE TRIGGER IF NOT EXISTS cleanup_checksum_on_file_hash_delete
+AFTER DELETE ON file_hashes
+BEGIN
+    DELETE FROM checksum_data
+    WHERE id = OLD.checksum_id
+    AND NOT EXISTS ( SELECT 1 FROM file_hashes where checksum_id = OLD.checksum_id )
+    AND NOT EXISTS ( SELECT 1 FROM extent_hashes where checksum_id = OLD.checksum_id );
+END;
+
+-- if removing a extent_hash orphans a hash value, purge it
+CREATE TRIGGER IF NOT EXISTS cleanup_checksum_on_extent_hash_delete
+AFTER DELETE ON extent_hashes
+BEGIN
+    DELETE FROM checksum_data
+    WHERE id = OLD.checksum_id
+    AND NOT EXISTS (SELECT 1 FROM file_hashes WHERE checksum_id = OLD.checksum_id)
+    AND NOT EXISTS (SELECT 1 FROM extent_hashes WHERE checksum_id = OLD.checksum_id);
+END;
+
+-- if we oprhan an extent, purge it
+CREATE TRIGGER IF NOT EXISTS cleanup_extent_on_relationship_delete
+AFTER DELETE ON extent_relationship
+BEGIN
+    DELETE FROM extent
+    WHERE start = OLD.extent_start AND dev = OLD.dev
+    AND NOT EXISTS (
+        SELECT 1 FROM extent_relationship
+        WHERE extent_start = OLD.extent_start AND dev = OLD.dev
+    );
+END;
+
+-- if we orphan a hash we purge it.
+CREATE TRIGGER IF NOT EXISTS cleanup_extent_hashes_on_extent_delete
+AFTER DELETE ON extent
+BEGIN
+    DELETE FROM extent_hashes
+    WHERE extent_start = OLD.start AND dev = OLD.dev;
+END;
