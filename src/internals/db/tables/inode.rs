@@ -52,11 +52,12 @@ impl Fid {
 
 /// Upsert an inode into the database and return its hash data status
 ///
-/// This function intelligently determines the hash data status by:
-/// - Checking if any hashes exist in file_hashes or extent_hashes for this inode
-/// - If no hashes exist, returns NotPresent with hash_data_dirty=0
-/// - If hashes exist and metadata changed, returns Dirty with hash_data_dirty=1
-/// - If hashes exist and metadata unchanged, returns Clean with hash_data_dirty=0
+/// This function intelligently determines the hash data status:
+/// - If existing status is Dirty or NotPresent, preserve it
+/// - If existing status is Clean, check if metadata changed
+///   - If unchanged, keep Clean
+///   - If changed, verify hashes exist and mark appropriately
+/// - New inserts default to NotPresent (2)
 pub fn upsert_inode<M: MetadataExt>(tx: &Transaction, metadata: &M, now: i64) -> rusqlite::Result<(Fid, HashDataStatus)> {
     let atime = metadata.packed_atime().unwrap();
     let mtime = metadata.packed_mtime().unwrap();
@@ -69,7 +70,7 @@ pub fn upsert_inode<M: MetadataExt>(tx: &Transaction, metadata: &M, now: i64) ->
 
     let status = tx.query_row(
 r#"insert into inode(ino,dev,nlink,uid,gid,size,is_dir,is_file,is_symlink,atime,ctime,mtime,last_updated,hash_data_dirty)
-values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)
+values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 2)
 on conflict (ino,dev) do update set
   nlink = ?3,
   uid = ?4,
@@ -83,35 +84,28 @@ on conflict (ino,dev) do update set
   mtime = ?12,
   last_updated = ?13,
   hash_data_dirty = CASE
-    WHEN EXISTS (
-      SELECT 1 FROM file_hashes
-      WHERE file_hashes.ino = ?1 AND file_hashes.dev = ?2
-    ) OR EXISTS (
-      SELECT 1 FROM extent_relationship
-      JOIN extent_hashes ON extent_hashes.extent_start = extent_relationship.extent_start
-                        AND extent_hashes.dev = extent_relationship.dev
-      WHERE extent_relationship.ino = ?1 AND extent_relationship.dev = ?2
-    ) THEN
+    WHEN hash_data_dirty = 1 OR hash_data_dirty = 2 THEN
+      hash_data_dirty
+    ELSE
       CASE
-        WHEN size <> ?6 OR mtime <> ?12 OR is_dir <> ?7 OR is_file <> ?8 OR ctime <> ?11
-        THEN 1
-        ELSE 0
+        WHEN size = ?6 AND mtime = ?12 AND ctime = ?11 AND is_file = ?8 AND is_dir = ?7 THEN
+          hash_data_dirty
+        ELSE
+          CASE
+            WHEN EXISTS (
+              SELECT 1 FROM extent_relationship
+              WHERE extent_relationship.ino = ?1 AND extent_relationship.dev = ?2
+              LIMIT 1
+            ) OR EXISTS (
+              SELECT 1 FROM file_hashes
+              WHERE file_hashes.ino = ?1 AND file_hashes.dev = ?2
+              LIMIT 1
+            ) THEN 1
+            ELSE 2
+          END
       END
-    ELSE 0
   END
-returning CASE
-  WHEN NOT EXISTS (
-    SELECT 1 FROM file_hashes
-    WHERE file_hashes.ino = ?1 AND file_hashes.dev = ?2
-  ) AND NOT EXISTS (
-    SELECT 1 FROM extent_relationship
-    JOIN extent_hashes ON extent_hashes.extent_start = extent_relationship.extent_start
-                      AND extent_hashes.dev = extent_relationship.dev
-    WHERE extent_relationship.ino = ?1 AND extent_relationship.dev = ?2
-  ) THEN 2
-  WHEN hash_data_dirty = 1 THEN 1
-  ELSE 0
-END"#,
+returning hash_data_dirty"#,
         params![
             metadata.ino() as i64,
             metadata.dev() as i64,
@@ -132,65 +126,44 @@ END"#,
     Ok((Fid::new(metadata), status))
 }
 
-/// Mark an inode's hash data as clean
+/// Update an inode's hash data status after checksums have been computed
 ///
-/// This function always sets hash_data_dirty to 0, indicating that
-/// the hash data is up-to-date with the current file state.
-pub fn upsert_inode_mark_clean<M: MetadataExt>(tx: &Transaction, metadata: &M, now: i64) -> rusqlite::Result<()> {
-    let atime = metadata.packed_atime().unwrap();
-    let mtime = metadata.packed_mtime().unwrap();
-    let ctime = metadata.packed_ctime().unwrap();
-
-    let mode = metadata.mode() & libc::S_IFMT;
-    let is_dir = mode & libc::S_IFDIR != 0;
-    let is_symlink = mode & libc::S_IFLNK != 0;
-    let is_file = (mode & libc::S_IFREG) != 0;
-
+/// This function checks if hash data exists and sets the status accordingly:
+/// - If hashes exist in file_hashes or extent_relationship, marks Clean (0)
+/// - If no hashes exist, marks NotPresent (2)
+pub fn update_inode_clean(tx: &Transaction, fid: Fid, now: i64) -> rusqlite::Result<()> {
     tx.execute(
-r#"insert into inode(ino,dev,nlink,uid,gid,size,is_dir,is_file,is_symlink,atime,ctime,mtime,last_updated,hash_data_dirty)
-values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0)
-on conflict (ino,dev) do update set
-  nlink = ?3,
-  uid = ?4,
-  gid = ?5,
-  size = ?6,
-  is_dir = ?7,
-  is_file = ?8,
-  is_symlink = ?9,
-  atime = ?10,
-  ctime = ?11,
-  mtime = ?12,
-  last_updated = ?13,
-  hash_data_dirty = 0"#,
-        params![
-            metadata.ino() as i64,
-            metadata.dev() as i64,
-            metadata.nlink() as i64,
-            metadata.uid() as i64,
-            metadata.gid() as i64,
-            metadata.size() as i64,
-            is_dir,
-            is_file,
-            is_symlink,
-            atime as i64,
-            mtime as i64,
-            ctime as i64,
-            now as i64
-        ]
+r#"UPDATE inode
+SET last_updated = ?3,
+    hash_data_dirty = CASE
+      WHEN EXISTS (
+        SELECT 1 FROM extent_relationship
+        WHERE extent_relationship.ino = ?1 AND extent_relationship.dev = ?2
+        LIMIT 1
+      ) OR EXISTS (
+        SELECT 1 FROM file_hashes
+        WHERE file_hashes.ino = ?1 AND file_hashes.dev = ?2
+        LIMIT 1
+      ) THEN 0
+      ELSE 2
+    END
+WHERE ino = ?1 AND dev = ?2"#,
+        params![fid.ino(), fid.dev(), now]
     )?;
     Ok(())
 }
 
 /// Link an inode and its checksum
-pub fn set_inode_checksum(tx: &Transaction, ppk: ChecksumPK, fid: Fid) -> rusqlite::Result<()> {
+pub fn set_inode_checksum(tx: &Transaction, ppk: ChecksumPK, fid: Fid, now: i64) -> rusqlite::Result<()> {
     tx.execute(
-r#"insert into file_hashes(checksum_id,dev,ino)
-values (?1, ?2, ?3)
+r#"insert into file_hashes(checksum_id,dev,ino,last_updated)
+values (?1, ?2, ?3, ?4)
 on conflict (checksum_id, dev, ino) do update set
 checksum_id = ?1,
 dev = ?2,
-ino = ?3"#,
-        (ppk, fid.dev(), fid.ino())
+ino = ?3,
+last_updated = ?4"#,
+        (ppk, fid.dev(), fid.ino(), now)
     )?;
     Ok(())
 }
@@ -416,7 +389,7 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
 
         let count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM file_hashes WHERE ino = ?1 AND dev = ?2",
@@ -438,9 +411,9 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
 
-        upsert_inode_mark_clean(&tx, &meta, now).unwrap();
+        update_inode_clean(&tx, fid, now).unwrap();
 
         let result = lookup_inode_checksum::<XXHash64Wrapper>(&tx, fid).unwrap();
         assert!(result.is_some());
@@ -459,7 +432,7 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
 
         let result = lookup_inode_checksum::<XXHash64Wrapper>(&tx, fid).unwrap();
         assert!(result.is_none());
@@ -512,7 +485,7 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
 
         tx.execute("DELETE FROM inode WHERE ino = ?1 AND dev = ?2", (fid.ino(), fid.dev())).unwrap();
 
@@ -547,8 +520,8 @@ mod tests {
         let xxhash_pk = upsert_checksum(&tx, &xxhash).unwrap();
         let blake3_pk = upsert_checksum(&tx, &blake3).unwrap();
 
-        set_inode_checksum(&tx, xxhash_pk, fid).unwrap();
-        set_inode_checksum(&tx, blake3_pk, fid).unwrap();
+        set_inode_checksum(&tx, xxhash_pk, fid, now).unwrap();
+        set_inode_checksum(&tx, blake3_pk, fid, now).unwrap();
 
         let count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM file_hashes WHERE ino = ?1 AND dev = ?2",
@@ -611,9 +584,9 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
 
-        upsert_inode_mark_clean(&tx, &meta1, now).unwrap();
+        update_inode_clean(&tx, fid, now).unwrap();
 
         let mut meta2 = meta1.clone();
         meta2.size = 2048;
@@ -635,9 +608,9 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
 
-        upsert_inode_mark_clean(&tx, &meta, now).unwrap();
+        update_inode_clean(&tx, fid, now).unwrap();
 
         let (_, status) = upsert_inode(&tx, &meta, now + 1000).unwrap();
 
@@ -645,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn test_upsert_inode_mark_clean_always_marks_clean() {
+    fn test_update_inode_clean_marks_clean_when_hashes_exist() {
         let conn = setup_db();
         let tx = conn.unchecked_transaction().unwrap();
         insert_test_fs(&tx, 100).unwrap();
@@ -656,16 +629,16 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
 
-        upsert_inode_mark_clean(&tx, &meta, now).unwrap();
+        update_inode_clean(&tx, fid, now).unwrap();
 
-        let dirty: bool = tx.query_row(
+        let status: i64 = tx.query_row(
             "SELECT hash_data_dirty FROM inode WHERE ino = ?1 AND dev = ?2",
             (fid.ino(), fid.dev()),
             |row| row.get(0),
         ).unwrap();
-        assert!(!dirty);
+        assert_eq!(status, 0);
     }
 
     #[test]
@@ -683,5 +656,79 @@ mod tests {
         meta2.size = 2048;
         let (_, status2) = upsert_inode(&tx, &meta2, now + 1000).unwrap();
         assert_eq!(status2, HashDataStatus::NotPresent);
+    }
+
+    #[test]
+    fn test_update_inode_clean_marks_not_present_when_no_hashes() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+
+        update_inode_clean(&tx, fid, now).unwrap();
+
+        let status: i64 = tx.query_row(
+            "SELECT hash_data_dirty FROM inode WHERE ino = ?1 AND dev = ?2",
+            (fid.ino(), fid.dev()),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(status, 2);
+    }
+
+    #[test]
+    fn test_hash_status_dirty_preserved_on_subsequent_upserts() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta1 = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta1, now).unwrap();
+
+        let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
+
+        update_inode_clean(&tx, fid, now).unwrap();
+
+        let mut meta2 = meta1.clone();
+        meta2.size = 2048;
+        let (_, status1) = upsert_inode(&tx, &meta2, now + 1000).unwrap();
+        assert_eq!(status1, HashDataStatus::Dirty);
+
+        let mut meta3 = meta2.clone();
+        meta3.size = 4096;
+        let (_, status2) = upsert_inode(&tx, &meta3, now + 2000).unwrap();
+        assert_eq!(status2, HashDataStatus::Dirty);
+    }
+
+    #[test]
+    fn test_hash_status_clean_to_not_present_when_hashes_deleted() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+
+        let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
+
+        update_inode_clean(&tx, fid, now).unwrap();
+
+        tx.execute(
+            "DELETE FROM file_hashes WHERE ino = ?1 AND dev = ?2",
+            (fid.ino(), fid.dev())
+        ).unwrap();
+
+        let mut meta2 = meta.clone();
+        meta2.size = 2048;
+        let (_, status) = upsert_inode(&tx, &meta2, now + 1000).unwrap();
+        assert_eq!(status, HashDataStatus::NotPresent);
     }
 }

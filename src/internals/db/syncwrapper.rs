@@ -17,7 +17,7 @@ use crate::internals::{
         native_wrappers::{get_fs_info},
     },
     db::tables::{
-        inode::{lookup_inode_checksum,upsert_inode,upsert_inode_mark_clean,set_inode_path,set_inode_checksum,Fid},
+        inode::{lookup_inode_checksum,upsert_inode,update_inode_clean,set_inode_path,set_inode_checksum,Fid},
         fs::{fs_exists,insert_or_update_fs},
         path::{upsert_path},
         checksums::{ChecksumData,upsert_checksum},
@@ -61,9 +61,9 @@ impl SQLiteDB {
             if !csum.is_empty() {
                 for c in csum {
                     let cpk = upsert_checksum(&tx, c)?;
-                    set_inode_checksum(&tx, cpk, fid)?;
+                    set_inode_checksum(&tx, cpk, fid, now)?;
                 }
-                upsert_inode_mark_clean(&tx, inode, now)?;
+                update_inode_clean(&tx, fid, now)?;
             }
             tx.commit()?;
             Ok(())
