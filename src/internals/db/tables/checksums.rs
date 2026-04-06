@@ -1,7 +1,6 @@
 use rusqlite::{
     types::{ToSqlOutput, FromSql, FromSqlError, ValueRef, ToSql},
     Transaction,
-    Statement,
 };
 
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
@@ -67,19 +66,7 @@ impl ToSql for ChecksumPK {
     }
 }
 
-pub struct UpsertChecksum<'a>(Statement<'a>);
-impl<'a> UpsertChecksum<'a> {
-    pub fn new(tx: &'a Transaction) -> rusqlite::Result<Self> {
-        Ok(Self(tx.prepare("insert into checksum_data (kind, data) values (?1, ?2) on conflict(kind, data) do update set kind = kind returning id")?))
-    }
-    pub fn exec(&mut self, checksum: &ChecksumData) -> rusqlite::Result<ChecksumPK> {
-        self.0.clear_bindings();
-        let kind = checksum.kind();
-        let data = checksum.data();
-        self.0.query_one((kind,data,), |row| row.get::<_,ChecksumPK>(0))
-    }
-}
-
+/// Upsert a checksum into the database
 pub fn upsert_checksum(t: &Transaction, checksum: &ChecksumData) -> rusqlite::Result<ChecksumPK> {
     let kind = checksum.kind();
     let data = checksum.data();
@@ -105,11 +92,10 @@ mod tests {
     fn test_upsert_xxhash64() {
         let conn = setup_db();
         let tx = conn.unchecked_transaction().unwrap();
-        let mut action = UpsertChecksum::new(&tx).unwrap();
 
         let hash = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
-        let pk1 = action.exec(&hash).unwrap();
-        let pk2 = action.exec(&hash).unwrap();
+        let pk1 = upsert_checksum(&tx, &hash).unwrap();
+        let pk2 = upsert_checksum(&tx, &hash).unwrap();
 
         assert_eq!(pk1, pk2);
     }
@@ -118,11 +104,10 @@ mod tests {
     fn test_upsert_blake3() {
         let conn = setup_db();
         let tx = conn.unchecked_transaction().unwrap();
-        let mut action = UpsertChecksum::new(&tx).unwrap();
 
         let hash = ChecksumData::Blake3([42; 32]);
-        let pk1 = action.exec(&hash).unwrap();
-        let pk2 = action.exec(&hash).unwrap();
+        let pk1 = upsert_checksum(&tx, &hash).unwrap();
+        let pk2 = upsert_checksum(&tx, &hash).unwrap();
 
         assert_eq!(pk1, pk2);
     }
@@ -131,17 +116,183 @@ mod tests {
     fn test_different_hashes_different_pks() {
         let conn = setup_db();
         let tx = conn.unchecked_transaction().unwrap();
-        let mut action = UpsertChecksum::new(&tx).unwrap();
 
         let hash1 = ChecksumData::XXHash64([1; 8]);
-        let pk1 = action.exec(&hash1).unwrap();
+        let pk1 = upsert_checksum(&tx, &hash1).unwrap();
         let hash2 = ChecksumData::XXHash64([2; 8]);
-        let pk2 = action.exec(&hash2).unwrap();
+        let pk2 = upsert_checksum(&tx, &hash2).unwrap();
         let hash3 = ChecksumData::Blake3([3; 32]);
-        let pk3 = action.exec(&hash3).unwrap();
+        let pk3 = upsert_checksum(&tx, &hash3).unwrap();
 
         assert_ne!(pk1, pk2);
         assert_ne!(pk1, pk3);
         assert_ne!(pk2, pk3);
+    }
+
+    #[test]
+    fn test_checksum_data_round_trip() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        let original = ChecksumData::XXHash64([0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0]);
+        let pk = upsert_checksum(&tx, &original).unwrap();
+
+        let retrieved: (Vec<u8>, i64) = tx.query_row(
+            "SELECT data, kind FROM checksum_data WHERE id = ?1",
+            (pk,),
+            |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?)),
+        ).unwrap();
+
+        assert_eq!(retrieved.1, 1);
+        assert_eq!(retrieved.0, vec![0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0]);
+    }
+
+    #[test]
+    fn test_checksum_linked_to_file() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        tx.execute(
+            "INSERT INTO fs (dev, magic, block_size, blocks_used, blocks_free, blocks_total, inodes_used, inodes_free, supports_reflink, supports_fieclone, flags) VALUES (100, 0xef53, 4096, 1000, 500, 1500, 100, 50, 0, 0, 0)",
+            (),
+        ).unwrap();
+
+        tx.execute(
+            "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (1, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+            (),
+        ).unwrap();
+
+        let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let pk = upsert_checksum(&tx, &checksum).unwrap();
+
+        tx.execute(
+            "INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 1)",
+            (pk,),
+        ).unwrap();
+
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM file_hashes WHERE checksum_id = ?1",
+            (pk,),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn test_multiple_files_same_checksum() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        tx.execute(
+            "INSERT INTO fs (dev, magic, block_size, blocks_used, blocks_free, blocks_total, inodes_used, inodes_free, supports_reflink, supports_fieclone, flags) VALUES (100, 0xef53, 4096, 1000, 500, 1500, 100, 50, 0, 0, 0)",
+            (),
+        ).unwrap();
+
+        tx.execute(
+            "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (1, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+            (),
+        ).unwrap();
+
+        tx.execute(
+            "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (2, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+            (),
+        ).unwrap();
+
+        let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let pk = upsert_checksum(&tx, &checksum).unwrap();
+
+        tx.execute(
+            "INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 1)",
+            (pk,),
+        ).unwrap();
+
+        tx.execute(
+            "INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 2)",
+            (pk,),
+        ).unwrap();
+
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM file_hashes WHERE checksum_id = ?1",
+            (pk,),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn test_checksum_cascade_delete() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        tx.execute(
+            "INSERT INTO fs (dev, magic, block_size, blocks_used, blocks_free, blocks_total, inodes_used, inodes_free, supports_reflink, supports_fieclone, flags) VALUES (100, 0xef53, 4096, 1000, 500, 1500, 100, 50, 0, 0, 0)",
+            (),
+        ).unwrap();
+
+        tx.execute(
+            "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (1, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+            (),
+        ).unwrap();
+
+        let checksum = ChecksumData::Blake3([42; 32]);
+        let pk = upsert_checksum(&tx, &checksum).unwrap();
+
+        tx.execute(
+            "INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 1)",
+            (pk,),
+        ).unwrap();
+
+        tx.execute("DELETE FROM checksum_data WHERE id = ?1", (pk,)).unwrap();
+
+        let hash_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM file_hashes WHERE checksum_id = ?1",
+            (pk,),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(hash_count, 0);
+    }
+
+    #[test]
+    fn test_find_duplicate_files_by_checksum() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        tx.execute(
+            "INSERT INTO fs (dev, magic, block_size, blocks_used, blocks_free, blocks_total, inodes_used, inodes_free, supports_reflink, supports_fieclone, flags) VALUES (100, 0xef53, 4096, 1000, 500, 1500, 100, 50, 0, 0, 0)",
+            (),
+        ).unwrap();
+
+        for ino in 1..=5 {
+            tx.execute(
+                "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (?1, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+                (ino,),
+            ).unwrap();
+        }
+
+        let dup_checksum = ChecksumData::XXHash64([0xaa; 8]);
+        let unique_checksum = ChecksumData::Blake3([0xbb; 32]);
+
+        let dup_pk = upsert_checksum(&tx, &dup_checksum).unwrap();
+        let unique_pk = upsert_checksum(&tx, &unique_checksum).unwrap();
+
+        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 1)", (dup_pk,)).unwrap();
+        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 2)", (dup_pk,)).unwrap();
+        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 3)", (dup_pk,)).unwrap();
+        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 4)", (unique_pk,)).unwrap();
+        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 5)", (unique_pk,)).unwrap();
+
+        let dup_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM file_hashes WHERE checksum_id = ?1",
+            (dup_pk,),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(dup_count, 3);
+
+        let checksums_with_dups: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM (SELECT checksum_id FROM file_hashes GROUP BY checksum_id HAVING COUNT(*) > 2)",
+            (),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(checksums_with_dups, 1);
     }
 }

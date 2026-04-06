@@ -6,7 +6,6 @@ use rusqlite::{
 	Result,
     types::{ToSqlOutput, FromSql, FromSqlError, ValueRef, ToSql},
     OptionalExtension,
-    Statement,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Eq, Ord, Hash)]
@@ -90,7 +89,7 @@ impl ToSql for FSMagic {
 
 /// Dev is a primary key into the `fs` table
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
-pub struct Dev(u64);
+pub struct Dev(pub u64);
 impl Dev {
 	pub fn new<M: MetadataExt>(metadata: &M) -> Self {
 		Self(metadata.dev())
@@ -143,65 +142,6 @@ impl StatFS {
 	}
 }
 
-pub struct FSSupportsReflink<'a>(Statement<'a>);
-impl<'a> FSSupportsReflink<'a> {
-    pub fn new(tx: &'a Transaction) -> rusqlite::Result<Self> {
-        Ok(Self(tx.prepare("select supports_reflink from fs where dev = ?1")?))
-    }
-    pub fn exec(&mut self, dev: &Dev) -> rusqlite::Result<Option<bool>> {
-        self.0.clear_bindings();
-        self.0.query_one((dev,), |r| Ok(r.get::<_,bool>(0)?)).optional()
-    }
-}
-
-pub struct FSSupportsFIEMap<'a>(Statement<'a>);
-impl<'a> FSSupportsFIEMap<'a> {
-    pub fn new(tx: &'a Transaction) -> rusqlite::Result<Self> {
-        Ok(Self(tx.prepare("select supports_fieclone from fs where dev = ?1")?))
-    }
-    pub fn exec(&mut self, dev: &Dev) -> rusqlite::Result<Option<bool>> {
-        self.0.clear_bindings();
-        self.0.query_one((dev,), |r| Ok(r.get::<_,bool>(0)?)).optional()
-    }
-}
-/*
-pub struct UpsertFS<'a>(Statement<'a>);
-impl<'a> UpsertFS<'a> {
-    pub fn new(tx: &'a Transaction) -> rusqlite::Result<Self> {
-        Ok(Self(tx.prepare(r#"
-insert into fs (dev, magic, block_size, blocks_used, blocks_free, blocks_total, inodes_used, inodes_free, supports_reflink, supports_fieclone, flags)
-values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-on conflict(dev) do update set
-    magic = excluded.magic,
-    block_size = excluded.block_size,
-    blocks_used = excluded.blocks_used,
-    blocks_free = excluded.blocks_free,
-    blocks_total = excluded.blocks_total,
-    inodes_used = excluded.inodes_used,
-    inodes_free = excluded.inodes_free,
-    supports_reflink = excluded.supports_reflink,
-    supports_fieclone = excluded.supports_fieclone,
-    flags = excluded.flags"#)?))
-    }
-    pub fn exec(&mut self, statfs: &StatFS) -> rusqlite::Result<()> {
-        self.0.clear_bindings();
-        self.0.execute((
-			&statfs.dev,
-			&statfs.magic,
-			&statfs.block_size,
-			0isize,
-			&statfs.blocks_free,
-			&statfs.blocks_used,
-			&statfs.inodes_used,
-			&statfs.inodes_free,
-			&statfs.supports_reflink,
-			&statfs.supports_fieclone,
-			&statfs.flags,
-           ))?;
-        Ok(())
-    }
-}
-*/
 
 pub fn fs_exists<M: MetadataExt>(t: &Transaction, metadata: &M) -> Result<bool> {
     let dev = Dev::new(metadata);
@@ -384,5 +324,226 @@ mod tests {
 		).unwrap();
 
 		assert_eq!(count, 2);
+	}
+
+	#[test]
+	fn test_supports_reflink() {
+		let conn = setup_db();
+		let tx = conn.unchecked_transaction().unwrap();
+
+		let statfs = StatFS {
+			dev: Dev(123),
+			magic: FSMagic::Btrfs,
+			block_size: 4096,
+			blocks_used: 1000,
+			blocks_free: 500,
+			inodes_used: 100,
+			inodes_free: 50,
+			flags: 0,
+			supports_reflink: true,
+			supports_fieclone: false,
+		};
+
+		insert_or_update_fs(&tx, &statfs).unwrap();
+
+		let result = supports_reflink(&tx, &statfs.dev).unwrap();
+		assert_eq!(result, Some(true));
+	}
+
+	#[test]
+	fn test_supports_fieclone() {
+		let conn = setup_db();
+		let tx = conn.unchecked_transaction().unwrap();
+
+		let statfs = StatFS {
+			dev: Dev(123),
+			magic: FSMagic::Xfs,
+			block_size: 4096,
+			blocks_used: 1000,
+			blocks_free: 500,
+			inodes_used: 100,
+			inodes_free: 50,
+			flags: 0,
+			supports_reflink: false,
+			supports_fieclone: true,
+		};
+
+		insert_or_update_fs(&tx, &statfs).unwrap();
+
+		let result = supports_fieclone(&tx, &statfs.dev).unwrap();
+		assert_eq!(result, Some(true));
+	}
+
+	#[test]
+	fn test_nonexistent_fs() {
+		let conn = setup_db();
+		let tx = conn.unchecked_transaction().unwrap();
+
+		let dev = Dev(999);
+		let reflink = supports_reflink(&tx, &dev).unwrap();
+		let fieclone = supports_fieclone(&tx, &dev).unwrap();
+
+		assert_eq!(reflink, None);
+		assert_eq!(fieclone, None);
+	}
+
+	#[test]
+	fn test_fs_cascade_delete_inodes() {
+		let conn = setup_db();
+		let tx = conn.unchecked_transaction().unwrap();
+
+		let statfs = StatFS {
+			dev: Dev(123),
+			magic: FSMagic::Ext4,
+			block_size: 4096,
+			blocks_used: 1000,
+			blocks_free: 500,
+			inodes_used: 100,
+			inodes_free: 50,
+			flags: 0,
+			supports_reflink: false,
+			supports_fieclone: false,
+		};
+
+		insert_or_update_fs(&tx, &statfs).unwrap();
+
+		tx.execute(
+			"INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (1, ?1, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+			(&statfs.dev,),
+		).unwrap();
+
+		tx.execute(
+			"INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (2, ?1, 1, 1000, 1000, 2048, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+			(&statfs.dev,),
+		).unwrap();
+
+		tx.execute("DELETE FROM fs WHERE dev = ?1", (&statfs.dev,)).unwrap();
+
+		let inode_count: i64 = tx.query_row(
+			"SELECT COUNT(*) FROM inode WHERE dev = ?1",
+			(&statfs.dev,),
+			|row| row.get(0),
+		).unwrap();
+		assert_eq!(inode_count, 0);
+	}
+
+	#[test]
+	fn test_multiple_fs_types() {
+		let conn = setup_db();
+		let tx = conn.unchecked_transaction().unwrap();
+
+		let fs_types = vec![
+			(Dev(1), FSMagic::Ext4, false, false),
+			(Dev(2), FSMagic::Btrfs, true, true),
+			(Dev(3), FSMagic::Xfs, false, true),
+			(Dev(4), FSMagic::Zfs, true, false),
+		];
+
+		for (dev, magic, reflink, fieclone) in &fs_types {
+			let statfs = StatFS {
+				dev: *dev,
+				magic: *magic,
+				block_size: 4096,
+				blocks_used: 1000,
+				blocks_free: 500,
+				inodes_used: 100,
+				inodes_free: 50,
+				flags: 0,
+				supports_reflink: *reflink,
+				supports_fieclone: *fieclone,
+			};
+			insert_or_update_fs(&tx, &statfs).unwrap();
+		}
+
+		for (dev, _, reflink, fieclone) in &fs_types {
+			let got_reflink = supports_reflink(&tx, dev).unwrap();
+			let got_fieclone = supports_fieclone(&tx, dev).unwrap();
+
+			assert_eq!(got_reflink, Some(*reflink));
+			assert_eq!(got_fieclone, Some(*fieclone));
+		}
+	}
+
+	#[test]
+	fn test_fs_magic_types() {
+		assert_eq!(i64::from(FSMagic::Btrfs), 0x9123_683e);
+		assert_eq!(i64::from(FSMagic::Ext4), 0xef53);
+		assert_eq!(i64::from(FSMagic::Xfs), 0x5846_5342);
+		assert_eq!(i64::from(FSMagic::Zfs), 0x2fc1_2fc1);
+
+		assert_eq!(FSMagic::from(0x9123_683e), FSMagic::Btrfs);
+		assert_eq!(FSMagic::from(0xef53), FSMagic::Ext4);
+		assert_eq!(FSMagic::from(0x5846_5342), FSMagic::Xfs);
+		assert_eq!(FSMagic::from(0x2fc1_2fc1), FSMagic::Zfs);
+
+		let unknown = FSMagic::from(0x1234_5678);
+		assert_eq!(unknown, FSMagic::Unknown(0x1234_5678));
+	}
+
+	#[test]
+	fn test_inodes_on_different_filesystems() {
+		let conn = setup_db();
+		let tx = conn.unchecked_transaction().unwrap();
+
+		let fs1 = StatFS {
+			dev: Dev(100),
+			magic: FSMagic::Ext4,
+			block_size: 4096,
+			blocks_used: 1000,
+			blocks_free: 500,
+			inodes_used: 100,
+			inodes_free: 50,
+			flags: 0,
+			supports_reflink: false,
+			supports_fieclone: false,
+		};
+
+		let fs2 = StatFS {
+			dev: Dev(200),
+			magic: FSMagic::Btrfs,
+			block_size: 4096,
+			blocks_used: 2000,
+			blocks_free: 1000,
+			inodes_used: 200,
+			inodes_free: 100,
+			flags: 0,
+			supports_reflink: true,
+			supports_fieclone: true,
+		};
+
+		insert_or_update_fs(&tx, &fs1).unwrap();
+		insert_or_update_fs(&tx, &fs2).unwrap();
+
+		tx.execute(
+			"INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (1, ?1, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+			(&fs1.dev,),
+		).unwrap();
+
+		tx.execute(
+			"INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (1, ?1, 1, 1000, 1000, 2048, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+			(&fs2.dev,),
+		).unwrap();
+
+		let count_fs1: i64 = tx.query_row(
+			"SELECT COUNT(*) FROM inode WHERE dev = ?1",
+			(&fs1.dev,),
+			|row| row.get(0),
+		).unwrap();
+
+		let count_fs2: i64 = tx.query_row(
+			"SELECT COUNT(*) FROM inode WHERE dev = ?1",
+			(&fs2.dev,),
+			|row| row.get(0),
+		).unwrap();
+
+		assert_eq!(count_fs1, 1);
+		assert_eq!(count_fs2, 1);
+
+		let total_count: i64 = tx.query_row(
+			"SELECT COUNT(*) FROM inode",
+			(),
+			|row| row.get(0),
+		).unwrap();
+		assert_eq!(total_count, 2);
 	}
 }

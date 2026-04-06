@@ -3,7 +3,7 @@ use std::{
 };
 use rusqlite::{
     types::{ToSqlOutput, FromSql, FromSqlError, ValueRef, ToSql},
-    params, OptionalExtension, Transaction, Statement,
+    params, OptionalExtension, Transaction,
 };
 use super::{fs::{Dev}, checksums::{ChecksumPK,ChecksumData}, path::{PathPK}};
 use crate::internals::{
@@ -50,13 +50,22 @@ impl Fid {
     pub fn dev(&self) -> Dev { self.dev }
 }
 
-/// Prepared statement to upsert an inode
-pub struct UpsertInode<'a>(Statement<'a>);
-impl<'a> UpsertInode<'a> {
-    pub fn new(tx: &'a Transaction) -> rusqlite::Result<UpsertInode<'a>> {
-        let statement = tx.prepare(
+/// Upsert an inode into the database
+///
+/// `clean` should be false at all times unless we're setting hash data
+pub fn upsert_inode<M: MetadataExt>(tx: &Transaction, metadata: &M, now: i64, clean: bool) -> rusqlite::Result<(Fid,bool)> {
+    let atime = metadata.packed_atime().unwrap();
+    let mtime = metadata.packed_mtime().unwrap();
+    let ctime = metadata.packed_ctime().unwrap();
+
+    let mode = metadata.mode() & libc::S_IFMT;
+    let is_dir = mode & libc::S_IFDIR != 0;
+    let is_symlink = mode & libc::S_IFLNK != 0;
+    let is_file = (mode & libc::S_IFREG) != 0;
+
+    let dirty = tx.query_row(
 r#"insert into inode(ino,dev,nlink, uid,gid,size,is_dir,is_file,is_symlink,atime,ctime,mtime,last_updated,hash_data_dirty)
-values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0)
+values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)
 on conflict (ino,dev) do update set
   nlink = ?3,
   uid = ?4,
@@ -70,78 +79,49 @@ on conflict (ino,dev) do update set
   mtime = ?12,
   last_updated = ?13,
   hash_data_dirty = CASE
-WHEN ?14 is 0
-    THEN CASE WHEN size <> ?6 or ?12 > mtime or is_dir <> ?7 or is_file <> 8 or ctime <> ?11 THEN 1 ELSE 0
-    ELSE 1
-returning hash_data_dirty"#)?;
-        Ok(UpsertInode(statement))
-    }
-
-    /// `clean` should be false at all times unless we're setting hash data
-    pub fn exec<M: MetadataExt>(&mut self, metadata: &M, now: i64, clean: bool) -> rusqlite::Result<(Fid,bool)> {
-        self.0.clear_bindings();
-
-        let atime = metadata.packed_atime().unwrap();
-        let mtime = metadata.packed_mtime().unwrap();
-        let ctime = metadata.packed_ctime().unwrap();
-
-        let mode = metadata.mode() & libc::S_IFMT;
-        let is_dir = mode & libc::S_IFDIR != 0;
-        let is_symlink = mode & libc::S_IFLNK != 0;
-        let is_file = (mode & libc::S_IFREG) != 0;
-        let params = params![metadata.ino() as i64, metadata.dev() as i64, metadata.nlink() as i64, metadata.uid() as i64, metadata.gid() as i64, metadata.size() as i64, is_dir, is_file, is_symlink, atime as i64, mtime as i64, ctime as i64, now as i64, clean as i64];
-        let dirty = self.0.query_one(params, |r| r.get::<_,bool>(0))?;
-        Ok((Fid::new(metadata),dirty))
-    }
+WHEN ?14 != 0
+    THEN 0
+    ELSE CASE WHEN size <> ?6 or ?12 > mtime or is_dir <> ?7 or is_file <> 8 or ctime <> ?11 THEN 1 ELSE 0 END
+END
+returning hash_data_dirty"#,
+        params![metadata.ino() as i64, metadata.dev() as i64, metadata.nlink() as i64, metadata.uid() as i64, metadata.gid() as i64, metadata.size() as i64, is_dir, is_file, is_symlink, atime as i64, mtime as i64, ctime as i64, now as i64, clean as i64],
+        |r| r.get::<_,bool>(0)
+    )?;
+    Ok((Fid::new(metadata),dirty))
 }
 
-/// Prepared statement to link an inode and its checksum
-pub struct SetInodeChecksum<'a>(Statement<'a>);
-impl<'a> SetInodeChecksum<'a> {
-
-    pub fn new(tx: &'a Transaction) -> rusqlite::Result<Self> {
-        Ok(Self(tx.prepare(r#"
-insert into file_hashes(checksum_id,dev,ino)
+/// Link an inode and its checksum
+pub fn set_inode_checksum(tx: &Transaction, ppk: ChecksumPK, fid: Fid) -> rusqlite::Result<()> {
+    tx.execute(
+r#"insert into file_hashes(checksum_id,dev,ino)
 values (?1, ?2, ?3)
 on conflict (checksum_id, dev, ino) do update set
 checksum_id = ?1,
 dev = ?2,
-ino = ?3"#)?))
-    }
-
-    pub fn exec(&mut self, ppk: ChecksumPK, fid: Fid) -> rusqlite::Result<()> {
-        self.0.clear_bindings();
-        self.0.execute( (ppk, fid.dev(), fid.ino(), ) )?;
-        Ok(())
-    }
+ino = ?3"#,
+        (ppk, fid.dev(), fid.ino())
+    )?;
+    Ok(())
 }
 
-/// Prepared statement to link an Inode and its path
-pub struct SetInodePath<'a>(Statement<'a>);
-impl<'a> SetInodePath<'a> {
-
-    pub fn new(tx: &'a Transaction) -> rusqlite::Result<Self> {
-        Ok(Self(tx.prepare(r#"
-insert into path_inode_relationship(path_id, dev, ino)
+/// Link an Inode and its path
+pub fn set_inode_path(tx: &Transaction, cpk: PathPK, fid: Fid) -> rusqlite::Result<()> {
+    tx.execute(
+r#"insert into path_inode_relationship(path_id, dev, ino)
 values (?1, ?2, ?3)
 on conflict (path_id, dev, ino) do update set
 path_id = ?1,
 dev = ?2,
-ino = ?3"#)?))
-    }
-
-    pub fn exec(&mut self, cpk: PathPK, fid: Fid) -> rusqlite::Result<()> {
-        self.0.clear_bindings();
-        self.0.execute( (cpk, fid.dev(), fid.ino(), ) )?;
-        Ok(())
-    }
+ino = ?3"#,
+        (cpk, fid.dev(), fid.ino())
+    )?;
+    Ok(())
 }
 
-pub struct LookupInodeChecksum<'a>(Statement<'a>);
-impl<'a> LookupInodeChecksum<'a> {
-    pub fn new(tx: &'a Transaction) -> rusqlite::Result<Self> {
-        Ok(Self(tx.prepare(r#"
-SELECT c.data, c.kind
+/// Lookup a clean inode's checksum by file ID and checksum type
+pub fn lookup_inode_checksum<C: ChecksumHasher>(tx: &Transaction, fid: Fid) -> rusqlite::Result<Option<ChecksumData>> {
+    tx.query_row(
+r#"SELECT c.data AS checksum_data, c.kind AS checksum_kind
 FROM file_hashes AS f
 JOIN inode AS i
   ON i.dev = f.dev
@@ -151,13 +131,366 @@ JOIN checksum_data AS c
 WHERE f.dev = ?1
   AND f.ino = ?2
   AND c.kind = ?3
-  AND i.hash_data_dirty = 0"#)?))
+  AND i.hash_data_dirty = 0"#,
+        (fid.dev(), fid.ino(), C::kind()),
+        |row| ChecksumData::try_from(row)
+    ).optional()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::internals::{
+        db::tables::{
+            fs::{Dev, StatFS, FSMagic, insert_or_update_fs},
+            checksums::{ChecksumData, upsert_checksum},
+            path::{upsert_path, clean_paths},
+        },
+        digest::xxhash64::XXHash64Wrapper,
+    };
+    use rusqlite::Connection;
+    use std::fs::Metadata;
+
+    fn setup_db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../schema.sql")).unwrap();
+        conn
     }
 
-	pub fn exec<C: ChecksumHasher>(&mut self, fid: Fid) -> rusqlite::Result<Option<ChecksumData>> {
-        self.0.clear_bindings();
-        self.0.query_one( (fid.dev(), fid.ino(), C::kind(),), |row| -> rusqlite::Result<ChecksumData> {
-            ChecksumData::try_from(row)
-        }).optional()
-	}
+    struct MockMetadata {
+        ino: u64,
+        dev: u64,
+        nlink: u64,
+        uid: u32,
+        gid: u32,
+        size: u64,
+        mode: u32,
+        atime: i64,
+        ctime: i64,
+        mtime: i64,
+    }
+
+    impl MetadataExt for MockMetadata {
+        fn dev(&self) -> u64 { self.dev }
+        fn ino(&self) -> u64 { self.ino }
+        fn mode(&self) -> u32 { self.mode }
+        fn nlink(&self) -> u64 { self.nlink }
+        fn uid(&self) -> u32 { self.uid }
+        fn gid(&self) -> u32 { self.gid }
+        fn rdev(&self) -> u64 { 0 }
+        fn size(&self) -> u64 { self.size }
+        fn atime(&self) -> i64 { self.atime }
+        fn atime_nsec(&self) -> i64 { 0 }
+        fn mtime(&self) -> i64 { self.mtime }
+        fn mtime_nsec(&self) -> i64 { 0 }
+        fn ctime(&self) -> i64 { self.ctime }
+        fn ctime_nsec(&self) -> i64 { 0 }
+        fn blksize(&self) -> u64 { 4096 }
+        fn blocks(&self) -> u64 { (self.size + 511) / 512 }
+    }
+
+    fn mock_file(ino: u64, dev: u64, size: u64) -> MockMetadata {
+        MockMetadata {
+            ino,
+            dev,
+            nlink: 1,
+            uid: 1000,
+            gid: 1000,
+            size,
+            mode: libc::S_IFREG | 0o644,
+            atime: 1000000000,
+            ctime: 1000000000,
+            mtime: 1000000000,
+        }
+    }
+
+    fn mock_dir(ino: u64, dev: u64) -> MockMetadata {
+        MockMetadata {
+            ino,
+            dev,
+            nlink: 2,
+            uid: 1000,
+            gid: 1000,
+            size: 4096,
+            mode: libc::S_IFDIR | 0o755,
+            atime: 1000000000,
+            ctime: 1000000000,
+            mtime: 1000000000,
+        }
+    }
+
+    fn insert_test_fs(tx: &Transaction, dev: u64) -> rusqlite::Result<()> {
+        let statfs = StatFS {
+            dev: Dev(dev),
+            magic: FSMagic::Ext4,
+            block_size: 4096,
+            blocks_used: 1000,
+            blocks_free: 500,
+            inodes_used: 100,
+            inodes_free: 50,
+            flags: 0,
+            supports_reflink: false,
+            supports_fieclone: false,
+        };
+        insert_or_update_fs(tx, &statfs)
+    }
+
+    #[test]
+    fn test_upsert_inode_basic() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, dirty) = upsert_inode(&tx, &meta, now, false).unwrap();
+
+        assert_eq!(fid.ino().0, 1);
+        assert_eq!(fid.dev().0, 100);
+        assert!(dirty);
+    }
+
+    #[test]
+    fn test_upsert_inode_detects_changes() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta1 = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (_, dirty1) = upsert_inode(&tx, &meta1, now, false).unwrap();
+        assert!(dirty1);
+
+        let meta2 = mock_file(1, 100, 2048);
+        let (_, dirty2) = upsert_inode(&tx, &meta2, now + 1000, false).unwrap();
+        assert!(dirty2);
+    }
+
+    #[test]
+    fn test_inode_with_path() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+
+        let path_pk = upsert_path(&tx, "/home/test/file.txt").unwrap();
+        set_inode_path(&tx, path_pk, fid).unwrap();
+
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM path_inode_relationship WHERE ino = ?1 AND dev = ?2",
+            (fid.ino(), fid.dev()),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn test_hardlinks_multiple_paths_same_inode() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let mut meta = mock_file(1, 100, 1024);
+        meta.nlink = 2;
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+
+        let path1_pk = upsert_path(&tx, "/home/test/file1.txt").unwrap();
+        let path2_pk = upsert_path(&tx, "/home/test/file2.txt").unwrap();
+
+        set_inode_path(&tx, path1_pk, fid).unwrap();
+        set_inode_path(&tx, path2_pk, fid).unwrap();
+
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM path_inode_relationship WHERE ino = ?1 AND dev = ?2",
+            (fid.ino(), fid.dev()),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn test_inode_with_checksum() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+
+        let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM file_hashes WHERE ino = ?1 AND dev = ?2",
+            (fid.ino(), fid.dev()),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn test_lookup_checksum_with_clean_inode() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+
+        let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+
+        upsert_inode(&tx, &meta, now, true).unwrap();
+
+        let result = lookup_inode_checksum::<XXHash64Wrapper>(&tx, fid).unwrap();
+        assert!(result.is_some());
+        assert_eq!(result.unwrap(), checksum);
+    }
+
+    #[test]
+    fn test_lookup_checksum_with_dirty_inode() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+
+        let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+
+        let result = lookup_inode_checksum::<XXHash64Wrapper>(&tx, fid).unwrap();
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_path_cleanup_removes_orphaned_paths() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let path1_pk = upsert_path(&tx, "/home/test/file1.txt").unwrap();
+        let path2_pk = upsert_path(&tx, "/home/test/file2.txt").unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+
+        set_inode_path(&tx, path1_pk, fid).unwrap();
+
+        clean_paths(&tx).unwrap();
+
+        let count1: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM path WHERE path = '/home/test/file1.txt'",
+            (),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count1, 1);
+
+        let count2: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM path WHERE path = '/home/test/file2.txt'",
+            (),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count2, 0);
+    }
+
+    #[test]
+    fn test_foreign_key_cascade_delete_inode() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+
+        let path_pk = upsert_path(&tx, "/home/test/file.txt").unwrap();
+        set_inode_path(&tx, path_pk, fid).unwrap();
+
+        let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+
+        tx.execute("DELETE FROM inode WHERE ino = ?1 AND dev = ?2", (fid.ino(), fid.dev())).unwrap();
+
+        let path_rel_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM path_inode_relationship WHERE ino = ?1 AND dev = ?2",
+            (fid.ino(), fid.dev()),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(path_rel_count, 0);
+
+        let hash_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM file_hashes WHERE ino = ?1 AND dev = ?2",
+            (fid.ino(), fid.dev()),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(hash_count, 0);
+    }
+
+    #[test]
+    fn test_multiple_checksums_per_inode() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+
+        let xxhash = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let blake3 = ChecksumData::Blake3([42; 32]);
+
+        let xxhash_pk = upsert_checksum(&tx, &xxhash).unwrap();
+        let blake3_pk = upsert_checksum(&tx, &blake3).unwrap();
+
+        set_inode_checksum(&tx, xxhash_pk, fid).unwrap();
+        set_inode_checksum(&tx, blake3_pk, fid).unwrap();
+
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM file_hashes WHERE ino = ?1 AND dev = ?2",
+            (fid.ino(), fid.dev()),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn test_directories_and_files_different_inodes() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let dir_meta = mock_dir(1, 100);
+        let file_meta = mock_file(2, 100, 1024);
+        let now = 2000000000;
+
+        let (dir_fid, _) = upsert_inode(&tx, &dir_meta, now, false).unwrap();
+        let (file_fid, _) = upsert_inode(&tx, &file_meta, now, false).unwrap();
+
+        let is_dir: bool = tx.query_row(
+            "SELECT is_dir FROM inode WHERE ino = ?1 AND dev = ?2",
+            (dir_fid.ino(), dir_fid.dev()),
+            |row| row.get(0),
+        ).unwrap();
+        assert!(is_dir);
+
+        let is_file: bool = tx.query_row(
+            "SELECT is_file FROM inode WHERE ino = ?1 AND dev = ?2",
+            (file_fid.ino(), file_fid.dev()),
+            |row| row.get(0),
+        ).unwrap();
+        assert!(is_file);
+    }
 }

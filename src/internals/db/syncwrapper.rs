@@ -17,9 +17,10 @@ use crate::internals::{
         native_wrappers::{get_fs_info},
     },
     db::tables::{
-        inode::{LookupInodeChecksum,UpsertInode,SetInodePath,SetInodeChecksum,Fid},
+        inode::{lookup_inode_checksum,upsert_inode,set_inode_path,set_inode_checksum,Fid},
         fs::{fs_exists,insert_or_update_fs},
-        checksums::{ChecksumData},
+        path::{upsert_path},
+        checksums::{ChecksumData,upsert_checksum},
     },
 };
 
@@ -41,23 +42,34 @@ impl SQLiteDB {
     pub async fn lookup_inode_checksum<C: ChecksumHasher>(&self, fid: Fid) -> rusqlite::Result<Option<ChecksumData>> {
         self.access_concurrent(move |con| -> rusqlite::Result<Option<ChecksumData>> {
             let tx = con.unchecked_transaction()?;
-            let mut query = LookupInodeChecksum::new(&tx)?;
-            query.exec::<C>(fid)
+            lookup_inode_checksum::<C>(&tx, fid)
         }).await
     }
 
-    pub async fn update_node<M:MetadataExt>(&self, inode: &M, path: &Path, now: i64, csum: &[ChecksumData]) -> anyhow::Result<()> {
-
+    /// Update information for an inode
+    pub async fn update_node<M:MetadataExt>(&self, inode: &M, path: &str, now: i64, csum: &[ChecksumData]) -> anyhow::Result<()> {
         self.access_inplace(move |conn| -> anyhow::Result<()> {
-            let tx = con.transaction()?;
-
+            let tx = conn.transaction()?;
             if !fs_exists(&tx, inode)? {
                 let f = std::fs::OpenOptions::new().read(true).open(path)?;
                 let statfs = get_fs_info(&f)?;
                 insert_or_update_fs(&tx, &statfs)?;
             }
+            let (fid, _) = upsert_inode(&tx, inode, now, false)?;
+            let ppk = upsert_path(&tx, path)?;
+            set_inode_path(&tx, ppk, fid)?;
 
-            let (fid, _) = upsert_inode.exec(inode, now, false)?;
+            // load bearing if statement, we should skip the last upsert if we haven't inserted
+            // checksums
+            if !csum.is_empty() {
+                for c in csum {
+                    let cpk = upsert_checksum(&tx, c)?;
+                    set_inode_checksum(&tx, cpk)?;
+                }
+                let _ = upsert_inode(&tx, inode, now, true)?;
+            }
+            tx.commit()?;
+            Ok(())
         })
     }
 

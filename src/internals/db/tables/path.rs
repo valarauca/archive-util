@@ -1,7 +1,6 @@
 use rusqlite::{
     types::{ToSqlOutput, FromSql, FromSqlError, ValueRef, ToSql},
     Transaction,
-    Statement,
 };
 
 
@@ -18,22 +17,137 @@ impl ToSql for PathPK {
     }
 }
 
-/// Wraps a prepared statement to upsert a path
-pub struct UpsertPath<'a>(Statement<'a>);
-impl<'a> UpsertPath<'a> {
-
-    pub fn new(tx: &'a Transaction) -> rusqlite::Result<UpsertPath<'a>> {
-        let statement = tx.prepare("insert into path(path) values (?1) on conflict(path) do update set path = path returning id")?;
-        Ok(Self(statement))
-    }
-
-    pub fn exec(&mut self, path: &str) -> rusqlite::Result<PathPK> {
-        self.0.clear_bindings();
-        self.0.query_one((path,), |row| row.get::<_,PathPK>(0))
-    }
+/// Upsert a path into the database
+pub fn upsert_path(tx: &Transaction, path: &str) -> rusqlite::Result<PathPK> {
+    tx.query_row(
+        "insert into path(path) values (?1) on conflict(path) do update set path = path returning path_id",
+        (path,),
+        |row| row.get::<_,PathPK>(0)
+    )
 }
 
 /// Remove paths which do not map to an inode
 pub fn clean_paths(t: &Transaction) -> rusqlite::Result<usize> {
     t.execute("delete from path where path_id not in (select path_id from path_inode_relationship )", ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    fn setup_db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../schema.sql")).unwrap();
+        conn
+    }
+
+    #[test]
+    fn test_upsert_path_basic() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        let pk1 = upsert_path(&tx, "/home/test/file.txt").unwrap();
+        let pk2 = upsert_path(&tx, "/home/test/file.txt").unwrap();
+
+        assert_eq!(pk1, pk2);
+    }
+
+    #[test]
+    fn test_upsert_different_paths() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        let pk1 = upsert_path(&tx, "/home/test/file1.txt").unwrap();
+        let pk2 = upsert_path(&tx, "/home/test/file2.txt").unwrap();
+
+        assert_ne!(pk1, pk2);
+    }
+
+    #[test]
+    fn test_clean_paths_removes_orphans() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        upsert_path(&tx, "/home/test/orphan1.txt").unwrap();
+        upsert_path(&tx, "/home/test/orphan2.txt").unwrap();
+
+        let initial_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM path",
+            (),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(initial_count, 2);
+
+        let removed = clean_paths(&tx).unwrap();
+        assert_eq!(removed, 2);
+
+        let final_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM path",
+            (),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(final_count, 0);
+    }
+
+    #[test]
+    fn test_clean_paths_preserves_linked() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        tx.execute(
+            "INSERT INTO fs (dev, magic, block_size, blocks_used, blocks_free, blocks_total, inodes_used, inodes_free, supports_reflink, supports_fieclone, flags) VALUES (100, 0xef53, 4096, 1000, 500, 1500, 100, 50, 0, 0, 0)",
+            (),
+        ).unwrap();
+
+        tx.execute(
+            "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (1, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+            (),
+        ).unwrap();
+
+        let linked_pk = upsert_path(&tx, "/home/test/linked.txt").unwrap();
+        upsert_path(&tx, "/home/test/orphan.txt").unwrap();
+
+        tx.execute(
+            "INSERT INTO path_inode_relationship (path_id, ino, dev) VALUES (?1, 1, 100)",
+            (linked_pk,),
+        ).unwrap();
+
+        let removed = clean_paths(&tx).unwrap();
+        assert_eq!(removed, 1);
+
+        let linked_exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM path WHERE path = '/home/test/linked.txt'",
+            (),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(linked_exists, 1);
+
+        let orphan_exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM path WHERE path = '/home/test/orphan.txt'",
+            (),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(orphan_exists, 0);
+    }
+
+    #[test]
+    fn test_path_uniqueness() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        let pk1 = upsert_path(&tx, "/unique/path.txt").unwrap();
+        let pk2 = upsert_path(&tx, "/unique/path.txt").unwrap();
+        let pk3 = upsert_path(&tx, "/unique/path.txt").unwrap();
+
+        assert_eq!(pk1, pk2);
+        assert_eq!(pk2, pk3);
+
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM path WHERE path = '/unique/path.txt'",
+            (),
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count, 1);
+    }
 }
