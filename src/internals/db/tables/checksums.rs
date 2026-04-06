@@ -3,6 +3,25 @@ use rusqlite::{
     Transaction,
 };
 
+/// Information about the status of the hash data.
+#[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
+#[repr(i64)]
+pub enum HashDataStatus {
+    Clean = 0,
+    Dirty = 1,
+    NotPresent = 2,
+}
+impl FromSql for HashDataStatus {
+    fn column_result(value: ValueRef<'_>) -> Result<Self, FromSqlError> {
+        match value.as_i64()? {
+            0 => Ok(Self::Clean),
+            1 => Ok(Self::Dirty),
+            2 => Ok(Self::NotPresent),
+            x => Err(FromSqlError::OutOfRange(x)),
+        }
+    }
+}
+
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
 #[repr(i64)]
 pub enum ChecksumKind {

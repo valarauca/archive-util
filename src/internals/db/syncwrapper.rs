@@ -17,7 +17,7 @@ use crate::internals::{
         native_wrappers::{get_fs_info},
     },
     db::tables::{
-        inode::{lookup_inode_checksum,upsert_inode,set_inode_path,set_inode_checksum,Fid},
+        inode::{lookup_inode_checksum,upsert_inode,upsert_inode_mark_clean,set_inode_path,set_inode_checksum,Fid},
         fs::{fs_exists,insert_or_update_fs},
         path::{upsert_path},
         checksums::{ChecksumData,upsert_checksum},
@@ -55,22 +55,19 @@ impl SQLiteDB {
                 let statfs = get_fs_info(&f)?;
                 insert_or_update_fs(&tx, &statfs)?;
             }
-            let (fid, _) = upsert_inode(&tx, inode, now, false)?;
+            let (fid, _) = upsert_inode(&tx, inode, now)?;
             let ppk = upsert_path(&tx, path)?;
             set_inode_path(&tx, ppk, fid)?;
-
-            // load bearing if statement, we should skip the last upsert if we haven't inserted
-            // checksums
             if !csum.is_empty() {
                 for c in csum {
                     let cpk = upsert_checksum(&tx, c)?;
-                    set_inode_checksum(&tx, cpk)?;
+                    set_inode_checksum(&tx, cpk, fid)?;
                 }
-                let _ = upsert_inode(&tx, inode, now, true)?;
+                upsert_inode_mark_clean(&tx, inode, now)?;
             }
             tx.commit()?;
             Ok(())
-        })
+        }).await
     }
 
     /// Provides a method to interact with the underlying sqlite database while letting the tokio

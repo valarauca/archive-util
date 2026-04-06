@@ -5,7 +5,7 @@ use rusqlite::{
     types::{ToSqlOutput, FromSql, FromSqlError, ValueRef, ToSql},
     params, OptionalExtension, Transaction,
 };
-use super::{fs::{Dev}, checksums::{ChecksumPK,ChecksumData}, path::{PathPK}};
+use super::{fs::{Dev}, checksums::{ChecksumPK,ChecksumData,HashDataStatus}, path::{PathPK}};
 use crate::internals::{
 	time::{PackedTime},
 	digest::{ChecksumHasher},
@@ -50,10 +50,14 @@ impl Fid {
     pub fn dev(&self) -> Dev { self.dev }
 }
 
-/// Upsert an inode into the database
+/// Upsert an inode into the database and return its hash data status
 ///
-/// `clean` should be false at all times unless we're setting hash data
-pub fn upsert_inode<M: MetadataExt>(tx: &Transaction, metadata: &M, now: i64, clean: bool) -> rusqlite::Result<(Fid,bool)> {
+/// This function intelligently determines the hash data status by:
+/// - Checking if any hashes exist in file_hashes or extent_hashes for this inode
+/// - If no hashes exist, returns NotPresent with hash_data_dirty=0
+/// - If hashes exist and metadata changed, returns Dirty with hash_data_dirty=1
+/// - If hashes exist and metadata unchanged, returns Clean with hash_data_dirty=0
+pub fn upsert_inode<M: MetadataExt>(tx: &Transaction, metadata: &M, now: i64) -> rusqlite::Result<(Fid, HashDataStatus)> {
     let atime = metadata.packed_atime().unwrap();
     let mtime = metadata.packed_mtime().unwrap();
     let ctime = metadata.packed_ctime().unwrap();
@@ -63,8 +67,8 @@ pub fn upsert_inode<M: MetadataExt>(tx: &Transaction, metadata: &M, now: i64, cl
     let is_symlink = mode & libc::S_IFLNK != 0;
     let is_file = (mode & libc::S_IFREG) != 0;
 
-    let dirty = tx.query_row(
-r#"insert into inode(ino,dev,nlink, uid,gid,size,is_dir,is_file,is_symlink,atime,ctime,mtime,last_updated,hash_data_dirty)
+    let status = tx.query_row(
+r#"insert into inode(ino,dev,nlink,uid,gid,size,is_dir,is_file,is_symlink,atime,ctime,mtime,last_updated,hash_data_dirty)
 values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)
 on conflict (ino,dev) do update set
   nlink = ?3,
@@ -79,15 +83,102 @@ on conflict (ino,dev) do update set
   mtime = ?12,
   last_updated = ?13,
   hash_data_dirty = CASE
-WHEN ?14 != 0
-    THEN 0
-    ELSE CASE WHEN size <> ?6 or ?12 > mtime or is_dir <> ?7 or is_file <> 8 or ctime <> ?11 THEN 1 ELSE 0 END
-END
-returning hash_data_dirty"#,
-        params![metadata.ino() as i64, metadata.dev() as i64, metadata.nlink() as i64, metadata.uid() as i64, metadata.gid() as i64, metadata.size() as i64, is_dir, is_file, is_symlink, atime as i64, mtime as i64, ctime as i64, now as i64, clean as i64],
-        |r| r.get::<_,bool>(0)
+    WHEN EXISTS (
+      SELECT 1 FROM file_hashes
+      WHERE file_hashes.ino = ?1 AND file_hashes.dev = ?2
+    ) OR EXISTS (
+      SELECT 1 FROM extent_relationship
+      JOIN extent_hashes ON extent_hashes.extent_start = extent_relationship.extent_start
+                        AND extent_hashes.dev = extent_relationship.dev
+      WHERE extent_relationship.ino = ?1 AND extent_relationship.dev = ?2
+    ) THEN
+      CASE
+        WHEN size <> ?6 OR mtime <> ?12 OR is_dir <> ?7 OR is_file <> ?8 OR ctime <> ?11
+        THEN 1
+        ELSE 0
+      END
+    ELSE 0
+  END
+returning CASE
+  WHEN NOT EXISTS (
+    SELECT 1 FROM file_hashes
+    WHERE file_hashes.ino = ?1 AND file_hashes.dev = ?2
+  ) AND NOT EXISTS (
+    SELECT 1 FROM extent_relationship
+    JOIN extent_hashes ON extent_hashes.extent_start = extent_relationship.extent_start
+                      AND extent_hashes.dev = extent_relationship.dev
+    WHERE extent_relationship.ino = ?1 AND extent_relationship.dev = ?2
+  ) THEN 2
+  WHEN hash_data_dirty = 1 THEN 1
+  ELSE 0
+END"#,
+        params![
+            metadata.ino() as i64,
+            metadata.dev() as i64,
+            metadata.nlink() as i64,
+            metadata.uid() as i64,
+            metadata.gid() as i64,
+            metadata.size() as i64,
+            is_dir,
+            is_file,
+            is_symlink,
+            atime as i64,
+            mtime as i64,
+            ctime as i64,
+            now as i64
+        ],
+        |r| r.get::<_,HashDataStatus>(0)
     )?;
-    Ok((Fid::new(metadata),dirty))
+    Ok((Fid::new(metadata), status))
+}
+
+/// Mark an inode's hash data as clean
+///
+/// This function always sets hash_data_dirty to 0, indicating that
+/// the hash data is up-to-date with the current file state.
+pub fn upsert_inode_mark_clean<M: MetadataExt>(tx: &Transaction, metadata: &M, now: i64) -> rusqlite::Result<()> {
+    let atime = metadata.packed_atime().unwrap();
+    let mtime = metadata.packed_mtime().unwrap();
+    let ctime = metadata.packed_ctime().unwrap();
+
+    let mode = metadata.mode() & libc::S_IFMT;
+    let is_dir = mode & libc::S_IFDIR != 0;
+    let is_symlink = mode & libc::S_IFLNK != 0;
+    let is_file = (mode & libc::S_IFREG) != 0;
+
+    tx.execute(
+r#"insert into inode(ino,dev,nlink,uid,gid,size,is_dir,is_file,is_symlink,atime,ctime,mtime,last_updated,hash_data_dirty)
+values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0)
+on conflict (ino,dev) do update set
+  nlink = ?3,
+  uid = ?4,
+  gid = ?5,
+  size = ?6,
+  is_dir = ?7,
+  is_file = ?8,
+  is_symlink = ?9,
+  atime = ?10,
+  ctime = ?11,
+  mtime = ?12,
+  last_updated = ?13,
+  hash_data_dirty = 0"#,
+        params![
+            metadata.ino() as i64,
+            metadata.dev() as i64,
+            metadata.nlink() as i64,
+            metadata.uid() as i64,
+            metadata.gid() as i64,
+            metadata.size() as i64,
+            is_dir,
+            is_file,
+            is_symlink,
+            atime as i64,
+            mtime as i64,
+            ctime as i64,
+            now as i64
+        ]
+    )?;
+    Ok(())
 }
 
 /// Link an inode and its checksum
@@ -157,6 +248,7 @@ mod tests {
         conn
     }
 
+    #[derive(Clone)]
     struct MockMetadata {
         ino: u64,
         dev: u64,
@@ -243,11 +335,11 @@ mod tests {
 
         let meta = mock_file(1, 100, 1024);
         let now = 2000000000;
-        let (fid, dirty) = upsert_inode(&tx, &meta, now, false).unwrap();
+        let (fid, status) = upsert_inode(&tx, &meta, now).unwrap();
 
         assert_eq!(fid.ino().0, 1);
         assert_eq!(fid.dev().0, 100);
-        assert!(dirty);
+        assert_eq!(status, HashDataStatus::NotPresent);
     }
 
     #[test]
@@ -258,12 +350,12 @@ mod tests {
 
         let meta1 = mock_file(1, 100, 1024);
         let now = 2000000000;
-        let (_, dirty1) = upsert_inode(&tx, &meta1, now, false).unwrap();
-        assert!(dirty1);
+        let (_, status1) = upsert_inode(&tx, &meta1, now).unwrap();
+        assert_eq!(status1, HashDataStatus::NotPresent);
 
         let meta2 = mock_file(1, 100, 2048);
-        let (_, dirty2) = upsert_inode(&tx, &meta2, now + 1000, false).unwrap();
-        assert!(dirty2);
+        let (_, status2) = upsert_inode(&tx, &meta2, now + 1000).unwrap();
+        assert_eq!(status2, HashDataStatus::NotPresent);
     }
 
     #[test]
@@ -274,7 +366,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 1024);
         let now = 2000000000;
-        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
 
         let path_pk = upsert_path(&tx, "/home/test/file.txt").unwrap();
         set_inode_path(&tx, path_pk, fid).unwrap();
@@ -296,7 +388,7 @@ mod tests {
         let mut meta = mock_file(1, 100, 1024);
         meta.nlink = 2;
         let now = 2000000000;
-        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
 
         let path1_pk = upsert_path(&tx, "/home/test/file1.txt").unwrap();
         let path2_pk = upsert_path(&tx, "/home/test/file2.txt").unwrap();
@@ -320,7 +412,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 1024);
         let now = 2000000000;
-        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
@@ -342,13 +434,13 @@ mod tests {
 
         let meta = mock_file(1, 100, 1024);
         let now = 2000000000;
-        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
         set_inode_checksum(&tx, checksum_pk, fid).unwrap();
 
-        upsert_inode(&tx, &meta, now, true).unwrap();
+        upsert_inode_mark_clean(&tx, &meta, now).unwrap();
 
         let result = lookup_inode_checksum::<XXHash64Wrapper>(&tx, fid).unwrap();
         assert!(result.is_some());
@@ -363,7 +455,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 1024);
         let now = 2000000000;
-        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
@@ -384,7 +476,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 1024);
         let now = 2000000000;
-        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
 
         set_inode_path(&tx, path1_pk, fid).unwrap();
 
@@ -413,7 +505,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 1024);
         let now = 2000000000;
-        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
 
         let path_pk = upsert_path(&tx, "/home/test/file.txt").unwrap();
         set_inode_path(&tx, path_pk, fid).unwrap();
@@ -447,7 +539,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 1024);
         let now = 2000000000;
-        let (fid, _) = upsert_inode(&tx, &meta, now, false).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
 
         let xxhash = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let blake3 = ChecksumData::Blake3([42; 32]);
@@ -476,8 +568,8 @@ mod tests {
         let file_meta = mock_file(2, 100, 1024);
         let now = 2000000000;
 
-        let (dir_fid, _) = upsert_inode(&tx, &dir_meta, now, false).unwrap();
-        let (file_fid, _) = upsert_inode(&tx, &file_meta, now, false).unwrap();
+        let (dir_fid, _) = upsert_inode(&tx, &dir_meta, now).unwrap();
+        let (file_fid, _) = upsert_inode(&tx, &file_meta, now).unwrap();
 
         let is_dir: bool = tx.query_row(
             "SELECT is_dir FROM inode WHERE ino = ?1 AND dev = ?2",
@@ -492,5 +584,104 @@ mod tests {
             |row| row.get(0),
         ).unwrap();
         assert!(is_file);
+    }
+
+    #[test]
+    fn test_hash_status_not_present_when_no_hashes() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (_, status) = upsert_inode(&tx, &meta, now).unwrap();
+
+        assert_eq!(status, HashDataStatus::NotPresent);
+    }
+
+    #[test]
+    fn test_hash_status_dirty_when_metadata_changes() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta1 = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta1, now).unwrap();
+
+        let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+
+        upsert_inode_mark_clean(&tx, &meta1, now).unwrap();
+
+        let mut meta2 = meta1.clone();
+        meta2.size = 2048;
+        meta2.mtime = 3000000000;
+        let (_, status) = upsert_inode(&tx, &meta2, now + 1000).unwrap();
+
+        assert_eq!(status, HashDataStatus::Dirty);
+    }
+
+    #[test]
+    fn test_hash_status_clean_when_no_changes() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+
+        let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+
+        upsert_inode_mark_clean(&tx, &meta, now).unwrap();
+
+        let (_, status) = upsert_inode(&tx, &meta, now + 1000).unwrap();
+
+        assert_eq!(status, HashDataStatus::Clean);
+    }
+
+    #[test]
+    fn test_upsert_inode_mark_clean_always_marks_clean() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+
+        let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+
+        upsert_inode_mark_clean(&tx, &meta, now).unwrap();
+
+        let dirty: bool = tx.query_row(
+            "SELECT hash_data_dirty FROM inode WHERE ino = ?1 AND dev = ?2",
+            (fid.ino(), fid.dev()),
+            |row| row.get(0),
+        ).unwrap();
+        assert!(!dirty);
+    }
+
+    #[test]
+    fn test_hash_status_not_present_without_hashes_even_after_changes() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta1 = mock_file(1, 100, 1024);
+        let now = 2000000000;
+        let (_, status1) = upsert_inode(&tx, &meta1, now).unwrap();
+        assert_eq!(status1, HashDataStatus::NotPresent);
+
+        let mut meta2 = meta1.clone();
+        meta2.size = 2048;
+        let (_, status2) = upsert_inode(&tx, &meta2, now + 1000).unwrap();
+        assert_eq!(status2, HashDataStatus::NotPresent);
     }
 }
