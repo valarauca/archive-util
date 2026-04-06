@@ -27,6 +27,17 @@ pub struct FileHashes {
     pub extents: Option<Box<[ExtentHash]>>,
     pub is_sparse: Option<bool>,
 }
+impl FileHashes {
+    /// Bare minimum FileHashes structure can store
+    pub fn new_minimal(size: usize, checksum: ChecksumData) -> Self {
+        Self {
+            size,
+            checksum,
+            extents: None,
+            is_sparse: None,
+        }
+    }
+}
 
 /// Just a hash a file without doing extent stuff
 pub fn file_hasher<C>(f: &File, io_size: usize, fsize: usize) -> io::Result<FileHashes>

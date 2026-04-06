@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+anyhow = "1.0.102"
 blake3 = { version = "1.8.4", features = ["prefer_intrinsics"] }
 chrono = "0.4.44"
 futures-util = { version = "0.3.32", default-features = false, features = ["alloc"] }

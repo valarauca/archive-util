@@ -9,26 +9,45 @@ use crate::internals::{
         xxhash64::{XXHash64Wrapper},
         blake3::{Blake3Wrapper},
     }
-    fs::smart_wrappers::system_info::{SystemInfo},
+    time::{now},
+    fs::{
+        smart_wrappers::system_info::{SystemInfo},
+        native_wrappers::{FileHashes,file_hasher,extent_checksums},
     db::{
-        tables::fs::{Dev},
+        tables::{inode::{Fid},checksums::ChecksumData},
         syncwrapper::{SQLiteDB},
     },
 };
 
+const MEM_REGION: usize = 256 * 1024;
+
+#[cfg(target_pointer_width = "64")]
 pub async fn file_digest<C: ChecksumHasher>(
     path: &Path,
     limits: &SystemInfo,
-) -> io::Result<()> {
+    db: &SqliteDB,
+) -> io::Result<FileHashes> {
 
-    let fd = limits.acquire_fd_permit(1).await;
+    let current = now() as i64;
     let m = tokio::fs::metadata(path).await?;
-    let d = Dev::new(&m);
-    let fieclone_support = limits.get_fs_info(d).unwrap().fieclone;
-    let fd = OpenOptions::new().read(true).open(path).await?;
+    let size = m.len() as usize;
+    let fid = Fid::new(&m);
 
+    match db.lookup_inode_checksum::<C>(fid).await {
+        Ok(Some(c)) => return Ok(FileHashes::new_minimal(m.len() as usize, c)),
+        Err(e) => panic!("figure out error handling '{:?}'", e),
+        Ok(None) => { }
+    };
 
+    let fd_permit = limits.acquire_fd_permit(1).await;
+    let mem_permit = limits.acquire_memory_permits(MEM_REGION).await.unwrap();
 
-    drop(fd);
-    Ok(())
+    let fd = OpenOptions::new().read(true).open(path).await?.into_std().await;
+    let map = tokio::task::spawn_blocking(move || -> io::Result<FileHashes> {
+        file_hasher::<C>(&fd, MEM_REGION, size)
+    }).await.unwrap()?;
+
+    drop(fd_permit);
+    drop(mem_permit);
+    Ok(map)
 }

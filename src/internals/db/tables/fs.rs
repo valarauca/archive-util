@@ -164,7 +164,7 @@ impl<'a> FSSupportsFIEMap<'a> {
         self.0.query_one((dev,), |r| Ok(r.get::<_,bool>(0)?)).optional()
     }
 }
-
+/*
 pub struct UpsertFS<'a>(Statement<'a>);
 impl<'a> UpsertFS<'a> {
     pub fn new(tx: &'a Transaction) -> rusqlite::Result<Self> {
@@ -200,6 +200,12 @@ on conflict(dev) do update set
            ))?;
         Ok(())
     }
+}
+*/
+
+pub fn fs_exists<M: MetadataExt>(t: &Transaction, metadata: &M) -> Result<bool> {
+    let dev = Dev::new(metadata);
+    t.query_row("select exists from fs where dev = ?1", (dev,), |r| Ok(r.get::<_,bool>(0)?))
 }
 
 /// Check if a file system supports reflink

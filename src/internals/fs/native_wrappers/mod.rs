@@ -15,4 +15,4 @@ pub use self::fie_clone::{clone_ranges};
 pub use self::mmap::{MemoryMap,page_size};
 pub use self::limits::{fd_usage,rss_usage};
 pub use self::copy_file_range::{copy_file};
-
+pub use self::checksums::{ExtentHash,FileHashes,file_hasher,extent_checksums};
