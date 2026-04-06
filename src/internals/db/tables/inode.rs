@@ -14,9 +14,9 @@ use crate::internals::{
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
 pub struct Ino(u64);
 impl Ino {
-    /// Create a new Ino 
+    /// Create a new Ino
 	pub fn new<M: MetadataExt>(metadata: &M) -> Self {
-		Self(metadata.dev())
+		Self(metadata.ino())
 	}
 }
 impl ToSql for Ino {
@@ -729,5 +729,24 @@ mod tests {
         meta2.size = 2048;
         let (_, status) = upsert_inode(&tx, &meta2, now + 1000).unwrap();
         assert_eq!(status, HashDataStatus::NotPresent);
+    }
+
+    #[test]
+    fn test_ino_new_extracts_correct_inode_number() {
+        let meta = mock_file(42, 100, 1024);
+        let ino = Ino::new(&meta);
+        assert_eq!(ino.0, 42);
+
+        let meta2 = mock_file(999, 200, 2048);
+        let ino2 = Ino::new(&meta2);
+        assert_eq!(ino2.0, 999);
+    }
+
+    #[test]
+    fn test_fid_contains_correct_ino_and_dev() {
+        let meta = mock_file(42, 100, 1024);
+        let fid = Fid::new(&meta);
+        assert_eq!(fid.ino().0, 42);
+        assert_eq!(fid.dev().0, 100);
     }
 }

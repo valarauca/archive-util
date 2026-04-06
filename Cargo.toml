@@ -10,5 +10,5 @@ chrono = "0.4.44"
 futures-util = { version = "0.3.32", default-features = false, features = ["alloc"] }
 libc = "0.2.184"
 rusqlite = { version = "0.39", features = ["bundled"] }
-tokio = { version = "1.51.0", features = ["sync", "fs", "signal", "rt", "rt-multi-thread", "time"] }
+tokio = { version = "1.51.0", features = ["sync", "fs", "signal", "rt", "rt-multi-thread", "time", "macros"] }
 twox-hash = "2.1.2"

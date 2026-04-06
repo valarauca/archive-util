@@ -183,3 +183,15 @@ BEGIN
     DELETE FROM extent_hashes
     WHERE extent_start = OLD.start AND dev = OLD.dev;
 END;
+
+--- avoid paths leaking
+CREATE TRIGGER IF NOT EXISTS cleanup_path_on_relationship_delete
+AFTER DELETE ON path_inode_relationship
+BEGIN
+    DELETE FROM path
+    WHERE path_id = OLD.path_id
+    AND NOT EXISTS (
+        SELECT 1 FROM path_inode_relationship
+        WHERE path_id = OLD.path_id
+    );
+END;

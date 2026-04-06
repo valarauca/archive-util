@@ -93,3 +93,235 @@ impl SQLiteDB {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+    use crate::internals::db::tables::checksums::ChecksumData;
+
+    #[derive(Clone)]
+    struct MockMetadata {
+        ino: u64,
+        dev: u64,
+        nlink: u64,
+        uid: u32,
+        gid: u32,
+        size: u64,
+        mode: u32,
+        atime: i64,
+        ctime: i64,
+        mtime: i64,
+    }
+
+    impl MetadataExt for MockMetadata {
+        fn dev(&self) -> u64 { self.dev }
+        fn ino(&self) -> u64 { self.ino }
+        fn mode(&self) -> u32 { self.mode }
+        fn nlink(&self) -> u64 { self.nlink }
+        fn uid(&self) -> u32 { self.uid }
+        fn gid(&self) -> u32 { self.gid }
+        fn rdev(&self) -> u64 { 0 }
+        fn size(&self) -> u64 { self.size }
+        fn atime(&self) -> i64 { self.atime }
+        fn atime_nsec(&self) -> i64 { 0 }
+        fn mtime(&self) -> i64 { self.mtime }
+        fn mtime_nsec(&self) -> i64 { 0 }
+        fn ctime(&self) -> i64 { self.ctime }
+        fn ctime_nsec(&self) -> i64 { 0 }
+        fn blksize(&self) -> u64 { 4096 }
+        fn blocks(&self) -> u64 { (self.size + 511) / 512 }
+    }
+
+    fn mock_file(ino: u64, size: u64) -> MockMetadata {
+        MockMetadata {
+            ino,
+            dev: 100,
+            nlink: 1,
+            uid: 1000,
+            gid: 1000,
+            size,
+            mode: libc::S_IFREG | 0o644,
+            atime: 1000000000,
+            ctime: 1000000000,
+            mtime: 1000000000,
+        }
+    }
+
+    async fn setup_test_db() -> SQLiteDB {
+        let conn = tokio::task::spawn_blocking(|| -> rusqlite::Result<Connection> {
+            let conn = Connection::open_in_memory()?;
+            conn.execute_batch(include_str!("schema.sql"))?;
+            conn.execute(
+                "INSERT INTO fs (dev, magic, block_size, blocks_used, blocks_free, blocks_total, inodes_used, inodes_free, supports_reflink, supports_fieclone, flags) VALUES (100, 0xef53, 4096, 1000, 500, 1500, 100, 50, 0, 0, 0)",
+                (),
+            )?;
+            Ok(conn)
+        }).await.unwrap().unwrap();
+        SQLiteDB { inner: Arc::new(Mutex::new(conn)) }
+    }
+
+    #[tokio::test]
+    async fn test_update_node_during_fs_walk_inserts_new_inode() {
+        let db = setup_test_db().await;
+        let meta = mock_file(1, 1024);
+        let now = 2000000000;
+
+        db.update_node_during_fs_walk(meta, "/test/file.txt".to_string(), now).await.unwrap();
+
+        let result = db.access_concurrent(|conn| -> anyhow::Result<(i64, i64, i64)> {
+            let tx = conn.unchecked_transaction()?;
+            let result: (i64, i64, i64) = tx.query_row(
+                "SELECT ino, dev, hash_data_dirty FROM inode WHERE ino = 1 AND dev = 100",
+                (),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            )?;
+            Ok(result)
+        }).await.unwrap();
+
+        assert_eq!(result.0, 1);
+        assert_eq!(result.1, 100);
+        assert_eq!(result.2, 2);
+    }
+
+    #[tokio::test]
+    async fn test_update_node_during_fs_walk_updates_existing_inode() {
+        let db = setup_test_db().await;
+        let meta = mock_file(1, 1024);
+        let now = 2000000000;
+
+        let meta1 = meta.clone();
+        db.update_node_during_fs_walk(meta1, "/test/file.txt".to_string(), now).await.unwrap();
+
+        let mut meta2 = meta.clone();
+        meta2.size = 1024;
+        db.update_node_during_fs_walk(meta2, "/test/file.txt".to_string(), now + 1000).await.unwrap();
+
+        let count = db.access_concurrent(|conn| -> anyhow::Result<i64> {
+            let tx = conn.unchecked_transaction()?;
+            let count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM inode WHERE ino = 1 AND dev = 100",
+                (),
+                |row| row.get(0)
+            )?;
+            Ok(count)
+        }).await.unwrap();
+
+        assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn test_update_node_during_fs_walk_marks_dirty_on_metadata_change() {
+        let db = setup_test_db().await;
+        let meta = mock_file(1, 1024);
+        let now = 2000000000;
+
+        let meta1 = meta.clone();
+        db.update_node_during_fs_walk(meta1, "/test/file.txt".to_string(), now).await.unwrap();
+
+        let meta2 = meta.clone();
+        db.access_concurrent(move |conn| -> anyhow::Result<()> {
+            let tx = conn.transaction()?;
+            let fid = Fid::new(&meta2);
+            let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+            let checksum_pk = upsert_checksum(&tx, &checksum)?;
+            set_inode_checksum(&tx, checksum_pk, fid)?;
+            update_inode_clean(&tx, fid, now)?;
+            tx.commit()?;
+            Ok(())
+        }).await.unwrap();
+
+        let mut meta3 = meta.clone();
+        meta3.size = 2046;
+        meta3.mtime = 3000000000;
+        db.update_node_during_fs_walk(meta3, "/test/file.txt".to_string(), now + 1000).await.unwrap();
+
+        let (hash_status, hash_count) = db.access_concurrent(|conn| -> anyhow::Result<(i64, i64)> {
+            let tx = conn.unchecked_transaction()?;
+            let status: i64 = tx.query_row(
+                "SELECT hash_data_dirty FROM inode WHERE ino = 1 AND dev = 100",
+                (),
+                |row| row.get(0)
+            )?;
+            let count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM file_hashes WHERE ino = 1 AND dev = 100",
+                (),
+                |row| row.get(0)
+            )?;
+            Ok((status, count))
+        }).await.unwrap();
+
+        assert_eq!(hash_status, 1);
+        assert_eq!(hash_count, 0);
+    }
+
+    #[tokio::test]
+    async fn test_update_node_during_fs_walk_preserves_clean_when_unchanged() {
+        let db = setup_test_db().await;
+        let meta = mock_file(1, 1024);
+        let now = 2000000000;
+
+        let meta1 = meta.clone();
+        db.update_node_during_fs_walk(meta1, "/test/file.txt".to_string(), now).await.unwrap();
+
+        let meta2 = meta.clone();
+        db.access_concurrent(move |conn| -> anyhow::Result<()> {
+            let tx = conn.transaction()?;
+            let fid = Fid::new(&meta2);
+            let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+            let checksum_pk = upsert_checksum(&tx, &checksum)?;
+            set_inode_checksum(&tx, checksum_pk, fid)?;
+            update_inode_clean(&tx, fid, now)?;
+            tx.commit()?;
+            Ok(())
+        }).await.unwrap();
+
+        let meta3 = meta.clone();
+        db.update_node_during_fs_walk(meta3, "/test/file.txt".to_string(), now + 1000).await.unwrap();
+
+        let (hash_status, hash_count) = db.access_concurrent(|conn| -> anyhow::Result<(i64, i64)> {
+            let tx = conn.unchecked_transaction()?;
+            let status: i64 = tx.query_row(
+                "SELECT hash_data_dirty FROM inode WHERE ino = 1 AND dev = 100",
+                (),
+                |row| row.get(0)
+            )?;
+            let count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM file_hashes WHERE ino = 1 AND dev = 100",
+                (),
+                |row| row.get(0)
+            )?;
+            Ok((status, count))
+        }).await.unwrap();
+
+        assert_eq!(hash_status, 0);
+        assert_eq!(hash_count, 1);
+    }
+
+    #[tokio::test]
+    async fn test_update_node_during_fs_walk_creates_path_relationship() {
+        let db = setup_test_db().await;
+        let meta = mock_file(1, 1024);
+        let now = 2000000000;
+
+        db.update_node_during_fs_walk(meta, "/test/file.txt".to_string(), now).await.unwrap();
+
+        let (path_count, rel_count) = db.access_concurrent(|conn| -> anyhow::Result<(i64, i64)> {
+            let tx = conn.unchecked_transaction()?;
+            let paths: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM path WHERE path = '/test/file.txt'",
+                (),
+                |row| row.get(0)
+            )?;
+            let rels: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM path_inode_relationship WHERE ino = 1 AND dev = 100",
+                (),
+                |row| row.get(0)
+            )?;
+            Ok((paths, rels))
+        }).await.unwrap();
+
+        assert_eq!(path_count, 1);
+        assert_eq!(rel_count, 1);
+    }
+}

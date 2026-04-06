@@ -145,7 +145,7 @@ impl StatFS {
 
 pub fn fs_exists<M: MetadataExt>(t: &Transaction, metadata: &M) -> Result<bool> {
     let dev = Dev::new(metadata);
-    t.query_row("select exists from fs where dev = ?1", (dev,), |r| Ok(r.get::<_,bool>(0)?))
+    t.query_row("select exists(select 1 from fs where dev = ?1)", (dev,), |r| Ok(r.get::<_,bool>(0)?))
 }
 
 /// Check if a file system supports reflink
@@ -545,5 +545,97 @@ mod tests {
 			|row| row.get(0),
 		).unwrap();
 		assert_eq!(total_count, 2);
+	}
+
+	#[test]
+	fn test_fs_exists_returns_false_when_not_present() {
+		let conn = setup_db();
+		let tx = conn.unchecked_transaction().unwrap();
+
+		let meta = MockMetadata {
+			ino: 1,
+			dev: 999,
+			nlink: 1,
+			uid: 1000,
+			gid: 1000,
+			size: 1024,
+			mode: libc::S_IFREG | 0o644,
+			atime: 1000000000,
+			ctime: 1000000000,
+			mtime: 1000000000,
+		};
+
+		let exists = fs_exists(&tx, &meta).unwrap();
+		assert_eq!(exists, false);
+	}
+
+	#[test]
+	fn test_fs_exists_returns_true_when_present() {
+		let conn = setup_db();
+		let tx = conn.unchecked_transaction().unwrap();
+
+		let statfs = StatFS {
+			dev: Dev(123),
+			magic: FSMagic::Ext4,
+			block_size: 4096,
+			blocks_used: 1000,
+			blocks_free: 500,
+			inodes_used: 100,
+			inodes_free: 50,
+			flags: 0,
+			supports_reflink: false,
+			supports_fieclone: false,
+		};
+
+		insert_or_update_fs(&tx, &statfs).unwrap();
+
+		let meta = MockMetadata {
+			ino: 1,
+			dev: 123,
+			nlink: 1,
+			uid: 1000,
+			gid: 1000,
+			size: 1024,
+			mode: libc::S_IFREG | 0o644,
+			atime: 1000000000,
+			ctime: 1000000000,
+			mtime: 1000000000,
+		};
+
+		let exists = fs_exists(&tx, &meta).unwrap();
+		assert_eq!(exists, true);
+	}
+
+	#[derive(Clone)]
+	struct MockMetadata {
+		ino: u64,
+		dev: u64,
+		nlink: u64,
+		uid: u32,
+		gid: u32,
+		size: u64,
+		mode: u32,
+		atime: i64,
+		ctime: i64,
+		mtime: i64,
+	}
+
+	impl MetadataExt for MockMetadata {
+		fn dev(&self) -> u64 { self.dev }
+		fn ino(&self) -> u64 { self.ino }
+		fn mode(&self) -> u32 { self.mode }
+		fn nlink(&self) -> u64 { self.nlink }
+		fn uid(&self) -> u32 { self.uid }
+		fn gid(&self) -> u32 { self.gid }
+		fn rdev(&self) -> u64 { 0 }
+		fn size(&self) -> u64 { self.size }
+		fn atime(&self) -> i64 { self.atime }
+		fn atime_nsec(&self) -> i64 { 0 }
+		fn mtime(&self) -> i64 { self.mtime }
+		fn mtime_nsec(&self) -> i64 { 0 }
+		fn ctime(&self) -> i64 { self.ctime }
+		fn ctime_nsec(&self) -> i64 { 0 }
+		fn blksize(&self) -> u64 { 4096 }
+		fn blocks(&self) -> u64 { (self.size + 511) / 512 }
 	}
 }
