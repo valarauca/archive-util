@@ -2,6 +2,7 @@
 use std::{
     io::{self},
     fs::{File},
+    ops::{Range},
 };
 
 use crate::internals::{
@@ -32,12 +33,12 @@ pub fn file_hasher<C>(f: &File, io_size: usize, fsize: usize) -> io::Result<File
 where
     C: ChecksumHasher,
 {
-    let mmap = MemoryMap::new(&f, map.size)?;
+    let mmap = MemoryMap::new(&f, fsize)?;
     let mut whole_file = C::new();
 	for r in make_range_iter(fsize, io_size) {
         mmap.read_pages(r, |bytes| {
-            while_file.update(bytes);
-        });
+            whole_file.update(bytes);
+        })?;
 	}
     debug_assert!(whole_file.total_hashed() == fsize);
     Ok(FileHashes {
