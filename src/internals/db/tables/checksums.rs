@@ -190,7 +190,7 @@ mod tests {
         let pk = upsert_checksum(&tx, &checksum).unwrap();
 
         tx.execute(
-            "INSERT INTO file_hashes (checksum_id, dev, ino, last_updated) VALUES (?1, 100, 1, 2000000000)",
+            "INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 1)",
             (pk,),
         ).unwrap();
 
@@ -226,12 +226,12 @@ mod tests {
         let pk = upsert_checksum(&tx, &checksum).unwrap();
 
         tx.execute(
-            "INSERT INTO file_hashes (checksum_id, dev, ino, last_updated) VALUES (?1, 100, 1, 2000000000)",
+            "INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 1)",
             (pk,),
         ).unwrap();
 
         tx.execute(
-            "INSERT INTO file_hashes (checksum_id, dev, ino, last_updated) VALUES (?1, 100, 2, 2000000000)",
+            "INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 2)",
             (pk,),
         ).unwrap();
 
@@ -262,7 +262,7 @@ mod tests {
         let pk = upsert_checksum(&tx, &checksum).unwrap();
 
         tx.execute(
-            "INSERT INTO file_hashes (checksum_id, dev, ino, last_updated) VALUES (?1, 100, 1, 2000000000)",
+            "INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 1)",
             (pk,),
         ).unwrap();
 
@@ -299,11 +299,11 @@ mod tests {
         let dup_pk = upsert_checksum(&tx, &dup_checksum).unwrap();
         let unique_pk = upsert_checksum(&tx, &unique_checksum).unwrap();
 
-        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino, last_updated) VALUES (?1, 100, 1, 2000000000)", (dup_pk,)).unwrap();
-        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino, last_updated) VALUES (?1, 100, 2, 2000000000)", (dup_pk,)).unwrap();
-        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino, last_updated) VALUES (?1, 100, 3, 2000000000)", (dup_pk,)).unwrap();
-        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino, last_updated) VALUES (?1, 100, 4, 2000000000)", (unique_pk,)).unwrap();
-        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino, last_updated) VALUES (?1, 100, 5, 2000000000)", (unique_pk,)).unwrap();
+        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 1)", (dup_pk,)).unwrap();
+        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 2)", (dup_pk,)).unwrap();
+        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 3)", (dup_pk,)).unwrap();
+        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 4)", (unique_pk,)).unwrap();
+        tx.execute("INSERT INTO file_hashes (checksum_id, dev, ino) VALUES (?1, 100, 5)", (unique_pk,)).unwrap();
 
         let dup_count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM file_hashes WHERE checksum_id = ?1",

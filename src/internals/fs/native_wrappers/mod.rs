@@ -8,7 +8,7 @@ mod copy_file_range;
 mod limits;
 mod checksums;
 
-pub use self::fsstat::{get_fs_info};
+pub use self::fsstat::{get_fs_info,get_fs_info_path};
 pub use self::reflink::{reflink};
 pub use self::extents::{Extent,read_extents,FileMap,ExtentInfo};
 pub use self::fie_clone::{clone_ranges};

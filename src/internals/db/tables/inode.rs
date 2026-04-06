@@ -154,16 +154,15 @@ WHERE ino = ?1 AND dev = ?2"#,
 }
 
 /// Link an inode and its checksum
-pub fn set_inode_checksum(tx: &Transaction, ppk: ChecksumPK, fid: Fid, now: i64) -> rusqlite::Result<()> {
+pub fn set_inode_checksum(tx: &Transaction, ppk: ChecksumPK, fid: Fid) -> rusqlite::Result<()> {
     tx.execute(
-r#"insert into file_hashes(checksum_id,dev,ino,last_updated)
-values (?1, ?2, ?3, ?4)
+r#"insert into file_hashes(checksum_id,dev,ino)
+values (?1, ?2, ?3)
 on conflict (checksum_id, dev, ino) do update set
 checksum_id = ?1,
 dev = ?2,
-ino = ?3,
-last_updated = ?4"#,
-        (ppk, fid.dev(), fid.ino(), now)
+ino = ?3"#,
+        (ppk, fid.dev(), fid.ino())
     )?;
     Ok(())
 }
@@ -389,7 +388,7 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
 
         let count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM file_hashes WHERE ino = ?1 AND dev = ?2",
@@ -411,7 +410,7 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
 
         update_inode_clean(&tx, fid, now).unwrap();
 
@@ -432,7 +431,7 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
 
         let result = lookup_inode_checksum::<XXHash64Wrapper>(&tx, fid).unwrap();
         assert!(result.is_none());
@@ -485,7 +484,7 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
 
         tx.execute("DELETE FROM inode WHERE ino = ?1 AND dev = ?2", (fid.ino(), fid.dev())).unwrap();
 
@@ -520,8 +519,8 @@ mod tests {
         let xxhash_pk = upsert_checksum(&tx, &xxhash).unwrap();
         let blake3_pk = upsert_checksum(&tx, &blake3).unwrap();
 
-        set_inode_checksum(&tx, xxhash_pk, fid, now).unwrap();
-        set_inode_checksum(&tx, blake3_pk, fid, now).unwrap();
+        set_inode_checksum(&tx, xxhash_pk, fid).unwrap();
+        set_inode_checksum(&tx, blake3_pk, fid).unwrap();
 
         let count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM file_hashes WHERE ino = ?1 AND dev = ?2",
@@ -584,7 +583,7 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
 
         update_inode_clean(&tx, fid, now).unwrap();
 
@@ -608,7 +607,7 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
 
         update_inode_clean(&tx, fid, now).unwrap();
 
@@ -629,7 +628,7 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
 
         update_inode_clean(&tx, fid, now).unwrap();
 
@@ -690,7 +689,7 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
 
         update_inode_clean(&tx, fid, now).unwrap();
 
@@ -717,7 +716,7 @@ mod tests {
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
-        set_inode_checksum(&tx, checksum_pk, fid, now).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
 
         update_inode_clean(&tx, fid, now).unwrap();
 

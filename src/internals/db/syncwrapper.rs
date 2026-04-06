@@ -1,6 +1,6 @@
 use std::{
     sync::{Arc},
-    ops::{DerefMut},
+    ops::{DerefMut,Not},
     path::PathBuf,
 	os::unix::fs::MetadataExt,
 };
@@ -14,7 +14,7 @@ use rusqlite::{
 use crate::internals::{
     digest::{ChecksumHasher},
     fs::{
-        native_wrappers::{get_fs_info},
+        native_wrappers::{get_fs_info_path},
     },
     db::tables::{
         inode::{lookup_inode_checksum,upsert_inode,update_inode_clean,set_inode_path,set_inode_checksum,Fid},
@@ -46,54 +46,50 @@ impl SQLiteDB {
         }).await
     }
 
-    /// Update information for an inode
-    pub async fn update_node<M:MetadataExt>(&self, inode: &M, path: &str, now: i64, csum: &[ChecksumData]) -> anyhow::Result<()> {
-        self.access_inplace(move |conn| -> anyhow::Result<()> {
+    /// Provides a means to concurrently update a file systems descriptor
+    pub async fn update_node_during_fs_walk<M>(&self, stat: M, path: String, now: i64) -> anyhow::Result<()>
+    where
+        M: MetadataExt + Sized + Send + 'static,
+    {
+        self.access_concurrent(move |conn| -> anyhow::Result<()> {
             let tx = conn.transaction()?;
-            if !fs_exists(&tx, inode)? {
-                let f = std::fs::OpenOptions::new().read(true).open(path)?;
-                let statfs = get_fs_info(&f)?;
+            if fs_exists(&tx, &stat)?.not() {
+                let statfs = get_fs_info_path(&path, &stat)?;
                 insert_or_update_fs(&tx, &statfs)?;
             }
-            let (fid, _) = upsert_inode(&tx, inode, now)?;
-            let ppk = upsert_path(&tx, path)?;
+            let (fid, _) = upsert_inode(&tx, &stat, now)?;
+            let ppk = upsert_path(&tx, &path)?;
             set_inode_path(&tx, ppk, fid)?;
-            if !csum.is_empty() {
-                for c in csum {
-                    let cpk = upsert_checksum(&tx, c)?;
-                    set_inode_checksum(&tx, cpk, fid, now)?;
-                }
-                update_inode_clean(&tx, fid, now)?;
-            }
             tx.commit()?;
             Ok(())
         }).await
     }
 
-    /// Provides a method to interact with the underlying sqlite database while letting the tokio
-    /// executor know that we'll be blocking
-    async fn access_concurrent<F,R>(&self, lambda: F) -> rusqlite::Result<R>
+    /// Accesses the internal Sqlite database from a thread, as to not block concurrent work.
+    async fn access_concurrent<F,R>(&self, lambda: F) -> R
     where
-        F: FnOnce(&mut Connection) -> rusqlite::Result<R> + Send + 'static,
+        F: FnOnce(&mut Connection) -> R + Send + 'static,
         R: Send + 'static,
     {
         let guard = self.inner.clone().lock_owned().await;
-        tokio::task::spawn_blocking(|| -> rusqlite::Result<R> {
+        tokio::task::spawn_blocking(|| -> R {
             let mut guard = guard;
             (lambda)(guard.deref_mut())
         }).await.unwrap()
     }
 
-    async fn access_inplace<F,R>(&self, lambda: F) -> rusqlite::Result<R>
+    /// Lets the executor know that this thread will be blocked for an indefinate amount
+    /// of time, so other threads can steal work. This does have some weird side effects
+    /// for futures running within the same future this is spawned from, so this method
+    /// should be used with caution.
+    async fn access_inplace<F,R>(&self, lambda: F) -> R
     where
-        F: FnOnce(&mut Connection) -> rusqlite::Result<R>,
+        F: FnOnce(&mut Connection) -> R,
     {
         let guard = self.inner.clone().lock_owned().await;
-        tokio::task::block_in_place(|| -> rusqlite::Result<R> {
+        tokio::task::block_in_place(|| -> R {
             let mut guard = guard;
             (lambda)(guard.deref_mut())
         })
     }
-
-
 }
