@@ -11,4 +11,5 @@ futures-util = { version = "0.3.32", default-features = false, features = ["allo
 libc = "0.2.184"
 rusqlite = { version = "0.39", features = ["bundled"] }
 tokio = { version = "1.51.0", features = ["sync", "fs", "signal", "rt", "rt-multi-thread", "time", "macros"] }
+tokio-stream = { version = "0.1.18", features = ["fs"] }
 twox-hash = "2.1.2"
