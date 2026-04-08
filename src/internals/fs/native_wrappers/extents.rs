@@ -3,39 +3,155 @@ use std::{
     io::{self},
     ops::Range,
     os::unix::io::AsRawFd,
+    ptr::from_mut,
 };
 
 const FS_IOC_FIEMAP: u64 = 0xC020660B;
-const FIEMAP_EXTENT_LAST: u32 = 0x0001;
-const FIEMAP_EXTENT_ENCODED: u32 = 0x0008; // Usually implies compression
-const FIEMAP_EXTENT_DATA_ENCRYPTED: u32 = 0x0080;
-const FIEMAP_EXTENT_SHARED: u32 = 0x2000; // Shared blocks (reflink/dedupe)
+
+const FIEMAP_FLAG_SYNC: u32 = 1;
+const FIEMAP_FLAG_XATTR: u32 = 2;
+const FIEMAP_FLAG_CACHE: u32 = 4;
+const FIEMAP_FLAGS_COMPAT: u32 = 3;
+const FIEMAP_EXTENT_LAST: u32 = 1;
+const FIEMAP_EXTENT_UNKNOWN: u32 = 2;
+const FIEMAP_EXTENT_DELALLOC: u32 = 4;
+const FIEMAP_EXTENT_ENCODED: u32 = 8;
+const FIEMAP_EXTENT_DATA_ENCRYPTED: u32 = 128;
+const FIEMAP_EXTENT_NOT_ALIGNED: u32 = 256;
+const FIEMAP_EXTENT_DATA_INLINE: u32 = 512;
+const FIEMAP_EXTENT_DATA_TAIL: u32 = 1024;
+const FIEMAP_EXTENT_UNWRITTEN: u32 = 2048;
+const FIEMAP_EXTENT_MERGED: u32 = 4096;
+const FIEMAP_EXTENT_SHARED: u32 = 8192;
+const KNOWN_FLAGS: &'static [(u32,&'static str)] = &[
+    (FIEMAP_EXTENT_LAST,stringify!(FIEMAP_EXTENT_LAST)),
+    (FIEMAP_EXTENT_UNKNOWN,stringify!(FIEMAP_EXTENT_UNKNOWN)),
+    (FIEMAP_EXTENT_DELALLOC,stringify!(FIEMAP_EXTENT_DELALLOC)),
+    (FIEMAP_EXTENT_ENCODED,stringify!(FIEMAP_EXTENT_ENCODED)),
+    (FIEMAP_EXTENT_DATA_ENCRYPTED,stringify!(FIEMAP_EXTENT_DATA_ENCRYPTED)),
+    (FIEMAP_EXTENT_NOT_ALIGNED,stringify!(FIEMAP_EXTENT_NOT_ALIGNED)),
+    (FIEMAP_EXTENT_DATA_INLINE,stringify!(FIEMAP_EXTENT_DATA_INLINE)),
+    (FIEMAP_EXTENT_DATA_TAIL,stringify!(FIEMAP_EXTENT_DATA_TAIL)),
+    (FIEMAP_EXTENT_UNWRITTEN,stringify!(FIEMAP_EXTENT_UNWRITTEN)),
+    (FIEMAP_EXTENT_MERGED,stringify!(FIEMAP_EXTENT_MERGED)),
+    (FIEMAP_EXTENT_SHARED,stringify!(FIEMAP_EXTENT_SHARED)),
+];
+
+
+#[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord)]
+#[repr(transparent)]
+pub struct ExtentFlags(u32);
+impl Default for ExtentFlags {
+    fn default() -> Self {
+        Self(0u32)
+    }
+}
+impl ExtentFlags {
+    /// This is generally the last extent in the file. A mapping attempt past
+    /// this extent may return nothing. Some implementations set this flag to
+    /// indicate this extent is the last one in the range queried by the user
+    /// (via fiemap->fm_length).
+    pub fn last(&self) -> bool {
+        (self.0 & FIEMAP_EXTENT_LAST ) != 0
+    }
+
+    /// The location of this extent is currently unknown. This may indicate
+    /// the data is stored on an inaccessible volume or that no storage has
+    /// been allocated for the file yet.
+    pub fn unknown(&self) -> bool {
+        (self.0 & FIEMAP_EXTENT_UNKNOWN ) != 0
+    }
+
+    /// Delayed allocation - while there is data for this extent, its
+    /// physical location has not been allocated yet.
+    ///
+    /// This will also set FIEMAP_EXTENT_UNKNOWN.
+    pub fn delay_allocation(&self) -> bool {
+        (self.0 & FIEMAP_EXTENT_DELALLOC ) != 0
+    }
+
+    /// This extent does not consist of plain filesystem blocks but is
+    /// encoded (e.g. encrypted or compressed).  Reading the data in this
+    /// extent via I/O to the block device will have undefined results.
+    pub fn encoded(&self) -> bool {
+        (self.0 & FIEMAP_EXTENT_ENCODED) != 0
+    }
+
+    /// The data in this extent has been encrypted by the file system.
+    ///
+    /// This will also set FIEMAP_EXTENT_ENCODED
+    pub fn encrypted(&self) -> bool {
+        (self.0 & FIEMAP_EXTENT_DATA_ENCRYPTED) != 0
+    }
+
+    /// Extent offsets and length are not guaranteed to be block aligned.
+    pub fn not_aligned(&self) -> bool {
+        (self.0 & FIEMAP_EXTENT_NOT_ALIGNED) != 0
+    }
+
+    /// Data is located within a meta data block.
+    ///
+    /// This will also set FIEMAP_EXTENT_NOT_ALIGNED
+    pub fn inline(&self) -> bool {
+        (self.0 & FIEMAP_EXTENT_DATA_INLINE ) != 0
+    }
+
+    /// Data is packed into a block with data from other files.
+    ///
+    /// This will also set FIEMAP_EXTENT_NOT_ALIGNED
+    pub fn tail(&self) -> bool {
+        (self.0 & FIEMAP_EXTENT_DATA_TAIL) != 0
+    }
+
+    /// Unwritten extent - the extent is allocated but its data has not been
+    /// initialized.  This indicates the extent's data will be all zero if read
+    /// through the filesystem but the contents are undefined if read directly from
+    /// the device.
+    pub fn unwritten(&self) -> bool {
+        (self.0 & FIEMAP_EXTENT_UNWRITTEN) != 0
+    }
+    /// This will be set when a file does not support extents, i.e., it uses a block
+    /// based addressing scheme.  Since returning an extent for each block back to
+    /// userspace would be highly inefficient, the kernel will try to merge most
+    /// adjacent blocks into 'extents'.
+    pub fn merged(&self) -> bool {
+        (self.0 & FIEMAP_EXTENT_MERGED ) != 0
+    }
+}
+impl std::fmt::Debug for ExtentFlags {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(
+            std::iter::repeat(self.0)
+                .zip(KNOWN_FLAGS.iter())
+                .filter_map(|(x,(y,n)): (u32,&(u32,&'static str))| -> Option<&'static str> {
+                    ((x & *y) == *y).then(|| *n)
+                })
+        ).finish()
+    }
+}
 
 /// The high-level struct you requested for deduplication indexing
 ///
 /// One important thing to note is that a files extents may not necessarily be continious.
 /// If the file is sparse this may create voids.
-#[derive(Debug, Clone)]
+#[derive(Clone,Debug)]
 #[cfg(target_pointer_width = "64")]
 pub struct Extent {
     pub file_range: Range<usize>,
     pub physical_start: usize,
     pub size: usize,
-    pub compressed: bool,
-    pub encrypted: bool,
-    pub shared: bool,
-    pub last: bool,
+    pub flags: ExtentFlags,
 }
 
 
 #[repr(C)]
-#[derive(Default, Clone, Copy)]
+#[derive(Clone, Copy)]
 struct FIEMapExtent {
     fe_logical: u64,
     fe_physical: u64,
     fe_length: u64,
     fe_reserved64: [u64; 2],
-    fe_flags: u32,
+    fe_flags: ExtentFlags,
     fe_reserved: [u32; 3],
 }
 
@@ -53,58 +169,23 @@ struct FIEMapBuffer {
     fm_extents: [FIEMapExtent; BUFFER_EXTENT_COUNT],
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 #[cfg(target_pointer_width = "64")]
 pub struct FileMap {
     pub extents: Box<[Extent]>,
-    pub sparse: Box<[Range<usize>]>,
     pub size: usize,
 }
 impl FileMap {
     /// Sparse file has a non-zero number of sparse entries
     pub fn is_sparse(&self) -> bool {
-        !self.sparse.is_empty()
-    }
-
-    /// Returns an iterator over extents.
-    ///
-    /// The return value is `(is_sparse, Range)`
-    pub fn iter<'a>(&'a self) -> impl Iterator<Item=ExtentInfo<'a>> + 'a {
-        let mut a = self.extents.iter().map(|e| ExtentInfo::Data(e)).peekable();
-        let mut b = self.sparse.iter().map(|e| ExtentInfo::Sparse(e)).peekable();
-        std::iter::from_fn(move || {
-            match (a.peek(),b.peek()) {
-                (Some(ext),Some(sparse)) => {
-                    if ext.get_start() <= sparse.get_start() {
-                        a.next()
-                    } else {
-                        b.next()
-                    }
-                }
-                (Some(_),None) => a.next(),
-                (None,Some(_)) => b.next(),
-                (None,None) => None
-            }
-        })
-    }
-}
-
-pub enum ExtentInfo<'a> {
-    Sparse(&'a Range<usize>),
-    Data(&'a Extent),
-}
-impl<'a> ExtentInfo<'a> {
-    fn get_start(&self) -> usize {
-        match self {
-            Self::Sparse(r) => r.start,
-            Self::Data(e) => e.file_range.start,
-        }
+        self.extents.iter().any(|e| e.flags.unwritten())
     }
 }
 
 
 
 /// Reads a file's extent map
+#[cfg(target_pointer_width = "64")]
 pub fn read_extents(file: &File) -> io::Result<FileMap> {
     let metadata = file.metadata()?;
     let file_len = metadata.len();
@@ -112,76 +193,84 @@ pub fn read_extents(file: &File) -> io::Result<FileMap> {
     if file_len == 0 {
         return Ok(FileMap {
             extents: Vec::new().into_boxed_slice(),
-            sparse: Vec::new().into_boxed_slice(),
             size: 0,
         });
     }
 
-    let mut results = Vec::new();
-    let mut sparse = Vec::new();
-
-    let mut last_logical_end = 0u64;
     // SAFETY: defination is just a bag of data
     let mut buffer: FIEMapBuffer = unsafe { std::mem::zeroed() };
-
-    // Outer loop for pagination: FIEMAP might not return all extents in one call
-    'outer: loop {
-
-        if last_logical_end >= file_len {
-            break;
-        }
-
-        // Start from where we left off
-        buffer.fm_start = last_logical_end;
-        // Search until the end of the file
-        buffer.fm_length = file_len - last_logical_end;
-        buffer.fm_extent_count = BUFFER_EXTENT_COUNT as u32;
-
-        let ret = unsafe {
-            libc::ioctl(file.as_raw_fd(), FS_IOC_FIEMAP as _, &mut buffer)
-        };
-
-        if ret == -1 {
-            return Err(io::Error::last_os_error());
-        }
-
-        if buffer.fm_mapped_extents == 0 {
-            break;
-        }
-
-        for i in 0..buffer.fm_mapped_extents as usize {
-            let fe = &buffer.fm_extents[i];
-            results.push(Extent {
-                file_range: fe.fe_logical as usize..(fe.fe_logical + fe.fe_length) as usize,
-                physical_start: fe.fe_physical as usize,
-                size: fe.fe_length as usize,
-                compressed: (fe.fe_flags & FIEMAP_EXTENT_ENCODED) != 0,
-                encrypted: (fe.fe_flags & FIEMAP_EXTENT_DATA_ENCRYPTED) != 0,
-                shared: (fe.fe_flags & FIEMAP_EXTENT_SHARED) != 0,
-                last: (fe.fe_flags & FIEMAP_EXTENT_LAST) != 0,
-            });
-            if fe.fe_logical > last_logical_end {
-                sparse.push(last_logical_end as usize..fe.fe_logical as usize);
-            }
-            last_logical_end = fe.fe_logical + fe.fe_length;
-            if (fe.fe_flags & FIEMAP_EXTENT_LAST) != 0 {
-                break 'outer;
-            }
-        }
-    }
-
-    // ensure a trailing sparse extent is caught
-    if last_logical_end < file_len {
-        sparse.push(last_logical_end as usize..file_len as usize);
-    }
+    let mut results = Vec::new();
+    walk_extents(file.as_raw_fd(), FIEMAP_FLAG_SYNC, &mut buffer, &mut results)?;
 
     debug_assert!(results.is_sorted_by_key(|e| e.file_range.start));
-    debug_assert!(sparse.is_sorted_by_key(|e| e.start));
 
     Ok(FileMap {
         extents: results.into_boxed_slice(),
-        sparse: sparse.into_boxed_slice(),
         size: file_len as usize,
     })
 }
 
+#[cfg(target_pointer_width = "64")]
+fn walk_extents(
+    fd: std::os::fd::RawFd,
+    flags: u32,
+    buffer: &mut FIEMapBuffer,
+    vec: &mut Vec<Extent>,
+) -> io::Result<()> {
+    let mut position = 0usize;
+    loop {
+        let fresh = unsafe { get_extents(fd, position, flags, buffer)? };
+        debug_assert!(fresh == buffer.fm_mapped_extents);
+
+        if fresh == 0 {
+            // no more extents to read
+            break;
+        }
+
+        for i in 0..(fresh as usize) {
+            let logical_start = buffer.fm_extents[i].fe_logical as usize;
+            let logical_length = buffer.fm_extents[i].fe_length as usize;
+            let last_pos: usize = vec.last().map(|last| last.file_range.end).unwrap_or(0);
+            assert!(last_pos == position);
+            if last_pos != logical_start {
+                return Err(io::Error::new(io::ErrorKind::Other, format!("FIEMap returned an invalid file structure. Last logical extended end at '{}' the next starts at '{}' this is invalid", last_pos, logical_start)));
+            }
+            assert!(logical_start == position);
+            vec.push(Extent {
+                file_range: logical_start..(logical_start+logical_length),
+                physical_start: buffer.fm_extents[i].fe_physical as usize,
+                size: logical_length,
+                flags: buffer.fm_extents[i].fe_flags,
+            });
+            position += logical_length;
+
+            // only break the inner loop
+            // the outer will return `0` extents we have finished the file
+            if buffer.fm_extents[i].fe_flags.last() {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_pointer_width = "64")]
+unsafe fn get_extents(
+    fd: std::os::fd::RawFd,
+    start: usize,
+    flags: u32,
+    buffer: &mut FIEMapBuffer,
+) -> io::Result<u32> {
+
+    buffer.fm_start = start as u64;
+    buffer.fm_flags = flags;
+    buffer.fm_length = (usize::MAX - start) as u64;
+    buffer.fm_extent_count = BUFFER_EXTENT_COUNT as u32;
+
+    let rc = unsafe { libc::ioctl(fd, FS_IOC_FIEMAP as _, from_mut(buffer)) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    Ok(buffer.fm_mapped_extents)
+}

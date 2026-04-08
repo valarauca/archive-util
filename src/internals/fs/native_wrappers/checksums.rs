@@ -3,13 +3,14 @@ use std::{
     io::{self},
     fs::{File},
     ops::{Range},
+    collections::btree_map::{Entry,BTreeMap},
 };
 
 use crate::internals::{
     digest::{ChecksumHasher},
     db::tables::checksums::{ChecksumData},
 };
-use super::{Extent,read_extents,FileMap,ExtentInfo,MemoryMap};
+use super::{Extent,read_extents,FileMap,MemoryMap};
 
 
 #[derive(Debug, Clone)]
@@ -25,7 +26,6 @@ pub struct FileHashes {
     pub size: usize,
     pub checksum: ChecksumData,
     pub extents: Option<Box<[ExtentHash]>>,
-    pub is_sparse: Option<bool>,
 }
 impl FileHashes {
     /// Bare minimum FileHashes structure can store
@@ -34,7 +34,6 @@ impl FileHashes {
             size,
             checksum,
             extents: None,
-            is_sparse: None,
         }
     }
 }
@@ -56,7 +55,6 @@ where
         size: fsize,
         checksum: whole_file.finish(),
         extents: None,
-        is_sparse: None,
     })
 }
 
@@ -67,43 +65,65 @@ where
 {
     let mmap = MemoryMap::new(&f, map.size)?;
 
-    let mut whole_file = C::new();
-    let mut per_extent = C::new();
-    let mut is_sparse = false;
+    let mut whole_file_hasher = C::new();
+    let mut per_extent_hasher = C::new();
     let mut extent_data = Vec::with_capacity(map.extents.len());
+    let mut zero_cache = BTreeMap::new();
 
-    for extent in map.iter() {
-        match extent {
-            ExtentInfo::Sparse(r) => {
-                pad(&mut whole_file, r.end - r.start);
-                is_sparse = true;
-            },
-            ExtentInfo::Data(d) => {
-                mmap.read_pages(d.file_range.clone(), |bytes| {
+    for extent in map.extents.iter() {
+        let len = extent.size;
+        debug_assert!(len == extent.file_range.end - extent.file_range.start);
 
-                    // take a per extent hash
-                    per_extent.update(bytes);
-                    extent_data.push(ExtentHash {
-                        extent: d.clone(),
-                        hash: per_extent.finish(),
-                    });
-                    debug_assert!(d.size == per_extent.total_hashed());
-                    per_extent.reset();
+        // do some caching on padded sections
+        // since they're all 0
+        if extent.flags.unwritten() {
+            let per_extent_hash = match zero_cache.entry(len) {
+                Entry::Vacant(vac) => {
+                    pad(&mut per_extent_hasher, len);
+                    debug_assert!(len == per_extent_hasher.total_hashed());
+                    let out = per_extent_hasher.finish();
+                    per_extent_hasher.reset();
+                    vac.insert(out.clone());
+                    out
+                },
+                Entry::Occupied(occ) => {
+                    occ.get().clone()
+                }
+            };
+            extent_data.push(ExtentHash {
+                extent: extent.clone(),
+                hash: per_extent_hash,
+            });
+            pad(&mut whole_file_hasher, len);
+            debug_assert!(extent.file_range.end == whole_file_hasher.total_hashed());
+        } else {
+            mmap.read_pages(extent.file_range.clone(), |bytes| {
+                assert!(bytes.len() == len);
 
-                    // take a file wide hash
-                    whole_file.update(bytes);
-                })?;
-            },
-        };
+                // take a file wide hash
+                whole_file_hasher.update(bytes);
+                debug_assert!(extent.file_range.end == whole_file_hasher.total_hashed());
+
+                // take a per extent hash
+                per_extent_hasher.update(bytes);
+                debug_assert!(len == per_extent_hasher.total_hashed());
+                let x = per_extent_hasher.finish();
+                per_extent_hasher.reset();
+
+                extent_data.push(ExtentHash {
+                    extent: extent.clone(),
+                    hash: x,
+                });
+            })?;
+        }
     }
-    debug_assert!(map.size == whole_file.total_hashed());
-    
+
+    debug_assert!(map.size == whole_file_hasher.total_hashed());
 
     Ok(FileHashes {
         size: map.size,
-        checksum: whole_file.finish(),
+        checksum: whole_file_hasher.finish(),
         extents: Some(extent_data.into()),
-        is_sparse: Some(is_sparse),
     })
 }
 

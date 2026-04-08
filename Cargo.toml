@@ -7,6 +7,7 @@ edition = "2024"
 anyhow = "1.0.102"
 blake3 = { version = "1.8.4", features = ["prefer_intrinsics"] }
 chrono = "0.4.44"
+derive = "1.0.0"
 futures-util = { version = "0.3.32", default-features = false, features = ["alloc"] }
 libc = "0.2.184"
 rusqlite = { version = "0.39", features = ["bundled"] }

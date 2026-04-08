@@ -118,6 +118,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "chrono",
+ "derive",
  "futures-util",
  "libc",
  "rusqlite",
@@ -125,6 +126,12 @@ dependencies = [
  "tokio-stream",
  "twox-hash",
 ]
+
+[[package]]
+name = "derive"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72e3ae26c830a573f2e231fc2475f71fce4705609097cb9523abfc4007caed0b"
 
 [[package]]
 name = "errno"

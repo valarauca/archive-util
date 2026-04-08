@@ -1,6 +1,5 @@
 use std::{
     fs::{Metadata},
-	os::unix::fs::MetadataExt,
     io::{self},
     path::{PathBuf,Path},
     future::{ready,Ready},
