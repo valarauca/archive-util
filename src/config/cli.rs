@@ -34,6 +34,14 @@ pub enum Command {
     /// Build or update the index
     Index,
 }
+impl Command {
+    pub fn get_internal(&self) -> Option<&InternalsCommand> {
+        match self {
+            Self::Internals { command } => Some(command),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Subcommand,Debug,Clone)]
 pub enum InternalsCommand {
@@ -41,12 +49,6 @@ pub enum InternalsCommand {
         path: PathBuf,
     },
     Reflink {
-        src: PathBuf,
-        dst: PathBuf,
-    },
-    Cp {
-        #[arg(long)]
-        reflink: bool,
         src: PathBuf,
         dst: PathBuf,
     },
@@ -62,6 +64,20 @@ pub enum InternalsCommand {
         src: PathBuf,
         dst: PathBuf,
     },
+}
+impl InternalsCommand {
+    pub fn exec(&self) -> anyhow::Result<()> {
+        match self {
+            InternalsCommand::Fiemap { path } => {
+                let f = std::fs::OpenOptions::new().read(true).write(false).open(&path)?;
+                let map = crate::internals::fs::native_wrappers::read_extents(&f)?;
+                println!("{:#?}", &map);
+                Ok(())
+            },
+            /*todo*/
+            _ => Ok(())
+        }
+    }
 }
 
 

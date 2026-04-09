@@ -1,16 +1,25 @@
 
 pub mod internals;
 mod config;
-use self::config::{load};
+use self::config::{load,InternalsCommand,Command};
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // load CLI & configuration
-    let (_cmd,_config) = match load(None) {
+    let (cmd,_config) = match load(None) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{:?}", e);
             std::process::exit(1);
         }
     };
+
+    if let Some(internals) = cmd.get_internal() {
+        internals.exec()?;
+        return Ok(());
+    }
+
+    // TODO more complex things
+
+    return Ok(())
 }

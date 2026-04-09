@@ -169,11 +169,11 @@ struct FIEMapBuffer {
     fm_extents: [FIEMapExtent; BUFFER_EXTENT_COUNT],
 }
 
-#[derive(Clone)]
+#[derive(Clone,Debug)]
 #[cfg(target_pointer_width = "64")]
 pub struct FileMap {
-    pub extents: Box<[Extent]>,
     pub size: usize,
+    pub extents: Box<[Extent]>,
 }
 impl FileMap {
     /// Sparse file has a non-zero number of sparse entries
@@ -233,6 +233,11 @@ fn walk_extents(
             let last_pos: usize = vec.last().map(|last| last.file_range.end).unwrap_or(0);
             assert!(last_pos == position);
             if last_pos != logical_start {
+                // technically BTRFS <v2.6 could return overlapping extents
+                // but that was fixed in 2011 (I say this because GNU-coreutils has a lot of code
+                // dedicated to handling it.
+                //
+                // no system should return overlapping extents
                 return Err(io::Error::new(io::ErrorKind::Other, format!("FIEMap returned an invalid file structure. Last logical extended end at '{}' the next starts at '{}' this is invalid", last_pos, logical_start)));
             }
             assert!(logical_start == position);
