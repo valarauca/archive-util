@@ -67,9 +67,9 @@ impl<'a> MemoryMap<'a> {
     ///
     /// Remember when you thought memory maps were fast? Well they -almost- are until you don't
     /// want your process to reaped by the oom killer :(
-    pub fn read_pages<F>(&self, range: Range<usize>, mut lambda: F) -> io::Result<()>
+    pub fn read_pages<F>(&self, range: Range<usize>, lambda: F) -> io::Result<()>
     where
-        F: FnMut(&[u8])
+        F: FnOnce(&[u8])
     {
 		assert!(range.end > self.len, "out-of-bounds");
 

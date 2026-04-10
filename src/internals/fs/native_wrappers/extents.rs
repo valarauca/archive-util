@@ -46,76 +46,79 @@ impl Default for ExtentFlags {
         Self(0u32)
     }
 }
-impl ExtentFlags {
+impl AsRef<ExtentFlags> for ExtentFlags { fn as_ref(&self) -> &Self { self } }
+impl ExtentFlagsTrait for ExtentFlags { }
+
+pub trait ExtentFlagsTrait: AsRef<ExtentFlags> {
     /// This is generally the last extent in the file. A mapping attempt past
     /// this extent may return nothing. Some implementations set this flag to
     /// indicate this extent is the last one in the range queried by the user
     /// (via fiemap->fm_length).
-    pub fn last(&self) -> bool {
-        (self.0 & FIEMAP_EXTENT_LAST ) != 0
+    fn last(&self) -> bool {
+        (self.as_ref().0 & FIEMAP_EXTENT_LAST ) != 0
     }
 
     /// The location of this extent is currently unknown. This may indicate
     /// the data is stored on an inaccessible volume or that no storage has
     /// been allocated for the file yet.
-    pub fn unknown(&self) -> bool {
-        (self.0 & FIEMAP_EXTENT_UNKNOWN ) != 0
+    fn unknown(&self) -> bool {
+        (self.as_ref().0 & FIEMAP_EXTENT_UNKNOWN ) != 0
     }
 
     /// Delayed allocation - while there is data for this extent, its
     /// physical location has not been allocated yet.
     ///
     /// This will also set FIEMAP_EXTENT_UNKNOWN.
-    pub fn delay_allocation(&self) -> bool {
-        (self.0 & FIEMAP_EXTENT_DELALLOC ) != 0
+    fn delay_allocation(&self) -> bool {
+        (self.as_ref().0 & FIEMAP_EXTENT_DELALLOC ) != 0
     }
 
     /// This extent does not consist of plain filesystem blocks but is
     /// encoded (e.g. encrypted or compressed).  Reading the data in this
     /// extent via I/O to the block device will have undefined results.
-    pub fn encoded(&self) -> bool {
-        (self.0 & FIEMAP_EXTENT_ENCODED) != 0
+    fn encoded(&self) -> bool {
+        (self.as_ref().0 & FIEMAP_EXTENT_ENCODED) != 0
     }
 
     /// The data in this extent has been encrypted by the file system.
     ///
     /// This will also set FIEMAP_EXTENT_ENCODED
-    pub fn encrypted(&self) -> bool {
-        (self.0 & FIEMAP_EXTENT_DATA_ENCRYPTED) != 0
+    fn encrypted(&self) -> bool {
+        (self.as_ref().0 & FIEMAP_EXTENT_DATA_ENCRYPTED) != 0
     }
 
     /// Extent offsets and length are not guaranteed to be block aligned.
-    pub fn not_aligned(&self) -> bool {
-        (self.0 & FIEMAP_EXTENT_NOT_ALIGNED) != 0
+    fn not_aligned(&self) -> bool {
+        (self.as_ref().0 & FIEMAP_EXTENT_NOT_ALIGNED) != 0
     }
 
     /// Data is located within a meta data block.
     ///
     /// This will also set FIEMAP_EXTENT_NOT_ALIGNED
-    pub fn inline(&self) -> bool {
-        (self.0 & FIEMAP_EXTENT_DATA_INLINE ) != 0
+    fn inline(&self) -> bool {
+        (self.as_ref().0 & FIEMAP_EXTENT_DATA_INLINE ) != 0
     }
 
     /// Data is packed into a block with data from other files.
     ///
     /// This will also set FIEMAP_EXTENT_NOT_ALIGNED
-    pub fn tail(&self) -> bool {
-        (self.0 & FIEMAP_EXTENT_DATA_TAIL) != 0
+    fn tail(&self) -> bool {
+        (self.as_ref().0 & FIEMAP_EXTENT_DATA_TAIL) != 0
     }
 
     /// Unwritten extent - the extent is allocated but its data has not been
     /// initialized.  This indicates the extent's data will be all zero if read
     /// through the filesystem but the contents are undefined if read directly from
     /// the device.
-    pub fn unwritten(&self) -> bool {
-        (self.0 & FIEMAP_EXTENT_UNWRITTEN) != 0
+    fn unwritten(&self) -> bool {
+        (self.as_ref().0 & FIEMAP_EXTENT_UNWRITTEN) != 0
     }
     /// This will be set when a file does not support extents, i.e., it uses a block
     /// based addressing scheme.  Since returning an extent for each block back to
     /// userspace would be highly inefficient, the kernel will try to merge most
     /// adjacent blocks into 'extents'.
-    pub fn merged(&self) -> bool {
-        (self.0 & FIEMAP_EXTENT_MERGED ) != 0
+    fn merged(&self) -> bool {
+        (self.as_ref().0 & FIEMAP_EXTENT_MERGED ) != 0
     }
 }
 impl std::fmt::Debug for ExtentFlags {
@@ -142,6 +145,10 @@ pub struct Extent {
     pub size: usize,
     pub flags: ExtentFlags,
 }
+impl AsRef<ExtentFlags> for Extent {
+    fn as_ref(&self) -> &ExtentFlags { &self.flags }
+}
+impl ExtentFlagsTrait for Extent { }
 
 
 #[repr(C)]

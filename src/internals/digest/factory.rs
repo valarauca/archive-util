@@ -51,6 +51,45 @@ pub trait ChecksumHasher: ChecksumID {
     fn is_fresh(&self) -> bool;
 }
 
+
+pub struct NoHasher {
+    ingested: usize,
+}
+impl NoHasher {
+    pub fn new(names: &[ChecksumName]) -> Self {
+        assert!(names.is_empty());
+        Self {
+            ingested: 0,
+        }
+    }
+}
+impl ChecksumID for NoHasher {
+    fn get_checksum_id(&self) -> &[ChecksumName] {
+        &[]
+    }
+}
+impl ChecksumHasher for NoHasher {
+
+    fn update(&mut self, data: &[u8]) {
+        self.ingested += data.len();
+    }
+
+    fn finalize_and_reset(&mut self) -> SmallVec<[ChecksumData;1]> {
+        self.ingested = 0;
+        SmallVec::new()
+    }
+
+    /// Returns the total bytes fed into the hasher
+    fn total_hashed(&self) -> usize {
+        self.ingested
+    }
+
+    /// Returns if this hasher is fresh or not
+    fn is_fresh(&self) -> bool {
+        self.ingested == 0
+    }
+}
+
 /// Multihasher permits calculating multiple checksums at once
 pub struct MultiHasher {
     is_fresh: bool,

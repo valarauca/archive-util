@@ -18,6 +18,38 @@ const SUBSEC_MASK: u64 = 0x00FF_FFFF; // 24 bits
 
 const NANOS_PER_TICK: u32 = 100;
 
+/// TimeStamp is a 'hack'.
+///
+/// It is a ways to represent dates between C.E.: 0 -> 8191
+/// with a **63**bit integer to 100 microsecond
+/// (0.1 millisecond) precision.
+///
+/// The 63bit instead of 64 bit is an explicit choice so if
+/// compared or treated as a signed value, the comparison is
+/// still valid.
+///
+/// Fun quick is if read in base 10, the value is human readable
+/// as a C.E. day in YYYYMMMDD format.
+///
+/// Because of this quick is additional `NonZero` safe.
+/// 
+#[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug)]
+pub struct TimeStamp {
+    inner: u64,
+}
+impl From<TimeStamp> for i64 {
+    fn from(x: TimeStamp) -> i64 {
+        x.inner as i64
+    }
+}
+impl std::fmt::Display for TimeStamp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let unpacked = packed_to_datetime(self.inner).expect("Failed to unpack");
+        let s = unpacked.to_rfc3339_opts(chrono::format::SecondsFormat::Micros, true); 
+        f.write_str(&s)
+    }
+}
+
 pub fn now() -> u64 {
     let utc = DateTime::<Utc>::from(Local::now());
     datetime_to_packed(utc).unwrap()
@@ -62,6 +94,7 @@ fn unix_time(secs: i64, nsecs: i64) -> Result<u64,&'static str> {
 	datetime_to_packed(DateTime::<Utc>::from_timestamp_nanos(ts))
 }
 
+/// Returns the packed time type
 pub trait PackedTime {
 	fn packed_atime(&self) -> Result<u64,&'static str>;
 	fn packed_mtime(&self) -> Result<u64,&'static str>;
