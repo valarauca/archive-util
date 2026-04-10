@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS extent (
   primary key (start,dev)
 );
 create index if not exists extent_start_lookup on extent(start);
+create index if not exists extent_size_lookup on extent(logical_length);
 
 --- Holds the M:N relationship. As a single file may have multiple extents, and any one extent maybe shared, the relationship is somwhat complex
 CREATE TABLE IF NOT EXISTS extent_relationship (

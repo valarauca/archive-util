@@ -3,6 +3,8 @@ use rusqlite::{ToSql};
 pub mod xxhash64;
 pub mod blake3;
 
+pub mod factory;
+
 use crate::internals::db::tables::checksums::{ChecksumData};
 
 /// The contract a checksum must obey

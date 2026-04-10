@@ -1,0 +1,111 @@
+
+
+/// Internal representation of checksum name
+#[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
+#[repr(i64)]
+pub enum ChecksumName {
+    XXHash64 = 1,
+    Blake3 = 2,
+}
+
+/// Contains finalized checksum Data
+#[derive(Clone,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
+pub enum ChecksumData {
+    XXHash64([u8;8]),
+    Blake3([u8;32]),
+}
+
+/// Returns an identifier for a checksum
+pub trait ChecksumID {
+    fn get_id(&self) -> ChecksumName;
+}
+
+impl ChecksumID for ChecksumData {
+    fn get_id(&self) -> ChecksumName {
+        match self {
+            Self::XXHash64(_) => ChecksumName::XXHash64,
+            Self::Blake3(_) => ChecksumName::Blake3,
+        }
+    }
+}
+
+/// Constructs checksums
+pub trait ChecksumFactory {
+
+    /// Construct a hasher with a specific name
+    fn build(&self, _name: ChecksumName) -> Box<dyn ChecksumHasher>;
+
+    /// Build a hasher that will perform multiple hashing operations at once
+    fn build_multi(&self, _name: &[ChecksumName]) -> Box<dyn ChecksumHasher>;
+}
+
+/// The actual checksum process
+pub trait ChecksumHasher {
+
+    fn update(&mut self, _data: &[u8]);
+
+    fn finalize_and_reset(&mut self, out: &mut [ChecksumData]);
+
+    /// Returns the total bytes fed into the hasher
+    fn total_hashed(&self) -> usize;
+
+    /// Returns if this hasher is fresh or not
+    fn is_fresh(&self) -> bool;
+}
+
+/// Multihasher permits calculating multiple checksums at once
+pub struct MultiHasher {
+    is_fresh: bool,
+    ingested: usize,
+    hashes: Vec<Box<dyn ChecksumHasher>>,
+}
+impl ChecksumHasher for MultiHasher {
+    fn is_fresh(&self) -> bool {
+        self.is_fresh
+    }
+    fn total_hashed(&self) -> usize {
+        self.ingested
+    }
+
+    fn update(&mut self, data: &[u8]) {
+
+        let before = self.ingested;
+        let after = before + data.len();
+
+        for hash in self.hashes.iter_mut() {
+
+            debug_assert!(hash.total_hashed() == before);
+
+            hash.update(data);
+
+            debug_assert!(!hash.is_fresh());
+            debug_assert!(hash.total_hashed() == after);
+
+        }
+
+        self.ingested = after;
+    }
+
+    fn finalize_and_reset(&mut self, out: &mut [ChecksumData]) {
+
+        debug_assert!(out.len() >= self.hashes.len());
+        debug_assert!(out.len() <= (usize::MAX-1));
+
+        let _before = self.ingested;
+
+        for (idx, hash) in self.hashes.iter_mut().enumerate() {
+
+            debug_assert!(hash.total_hashed() == _before);
+
+            hash.finalize_and_reset(&mut out[idx..(idx+1)]);
+
+            debug_assert!(hash.is_fresh());
+            debug_assert!(hash.total_hashed() == 0);
+        }
+        
+        self.is_fresh = true;
+        self.ingested = 0;
+    }
+}
+
+

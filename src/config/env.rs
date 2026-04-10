@@ -11,6 +11,7 @@ use anyhow::{Context};
 use super::utils::{maybe_once_with,into_path_buf};
 
 /// Returns XDG directories
+#[allow(dead_code)]
 pub struct Xdg {
     pub config_home: Cow<'static,Path>,
     pub data_home: Cow<'static,Path>,
