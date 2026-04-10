@@ -1,4 +1,5 @@
 
+use smallvec::{SmallVec};
 
 /// Internal representation of checksum name
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
@@ -41,7 +42,7 @@ pub trait ChecksumHasher: ChecksumID {
 
     fn update(&mut self, _data: &[u8]);
 
-    fn finalize_and_reset(&mut self, out: &mut [ChecksumData]);
+    fn finalize_and_reset(&mut self) -> SmallVec<[ChecksumData;1]>;
 
     /// Returns the total bytes fed into the hasher
     fn total_hashed(&self) -> usize;
@@ -110,18 +111,16 @@ impl ChecksumHasher for MultiHasher {
         self.ingested = after;
     }
 
-    fn finalize_and_reset(&mut self, out: &mut [ChecksumData]) {
-
-        debug_assert!(out.len() >= self.hashes.len());
-        debug_assert!(out.len() <= (usize::MAX-1));
+    fn finalize_and_reset(&mut self) -> SmallVec<[ChecksumData;1]> {
+        let mut output = SmallVec::with_capacity(self.hashes.len());
 
         let _before = self.ingested;
 
-        for (idx, hash) in self.hashes.iter_mut().enumerate() {
+        for hash in self.hashes.iter_mut() {
 
             debug_assert!(hash.total_hashed() == _before);
 
-            hash.finalize_and_reset(&mut out[idx..(idx+1)]);
+            output.extend(hash.finalize_and_reset());
 
             debug_assert!(hash.is_fresh());
             debug_assert!(hash.total_hashed() == 0);
@@ -129,6 +128,10 @@ impl ChecksumHasher for MultiHasher {
         
         self.is_fresh = true;
         self.ingested = 0;
+
+        debug_assert!(output.len() == self.hashes.len());
+
+        output
     }
 }
 

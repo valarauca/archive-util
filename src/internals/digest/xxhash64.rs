@@ -2,6 +2,7 @@
 use std::hash::{Hasher};
 
 use twox_hash::xxhash64::{Hasher as TwoXHasher};
+use smallvec::{SmallVec};
 
 use super::factory::{ChecksumData,ChecksumName,ChecksumHasher,ChecksumID};
 
@@ -24,12 +25,13 @@ impl ChecksumHasher for XXHash64Wrapper {
         self.0.write(data);
     }
 
-    fn finalize_and_reset(&mut self, output: &mut [ChecksumData]) {
-        debug_assert!(output.len() == 0);
+    fn finalize_and_reset(&mut self) -> SmallVec<[ChecksumData;1]> {
+        let mut data = SmallVec::new();
         let x = self.0.finish();
         let bytes = x.to_ne_bytes();
-        output[0] = ChecksumData::XXHash64(bytes);
+        data.push(ChecksumData::XXHash64(bytes));
         self.0 = TwoXHasher::with_seed(XXHASH64_FIXED_SEED);
+        data
     }
 
     #[cfg(target_pointer_width="64")]

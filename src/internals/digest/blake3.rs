@@ -1,5 +1,6 @@
 
 use blake3::{Hasher as Blake3Hasher};
+use smallvec::{SmallVec};
 
 use super::factory::{ChecksumData,ChecksumName,ChecksumHasher,ChecksumID};
 
@@ -20,22 +21,14 @@ impl ChecksumHasher for Blake3Wrapper {
         self.0.update(data);
     }
 
-    /*
-    fn finalize_and_reset(&mut self) -> ChecksumData {
+    fn finalize_and_reset(&mut self) -> SmallVec<[ChecksumData;1]> {
+        let mut data = SmallVec::new();
         let mut hash_data = [0u8;32];
         let x = self.0.finalize();
         hash_data.clone_from(x.as_bytes());
-        ChecksumData::Blake3(hash_data)
-    }
-    */
-
-    fn finalize_and_reset(&mut self, output: &mut [ChecksumData]) {
-        debug_assert!(output.len() == 1);
-        let mut hash_data = [0u8;32];
-        let x = self.0.finalize();
-        hash_data.clone_from(x.as_bytes());
-        output[0] = ChecksumData::Blake3(hash_data);
+        data.push(ChecksumData::Blake3(hash_data));
         self.0.reset();
+        data
     }
 
     #[cfg(target_pointer_width="64")]
