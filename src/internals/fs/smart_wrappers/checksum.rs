@@ -22,11 +22,13 @@ use crate::internals::{
 const MEM_REGION: usize = 256 * 1024;
 
 #[cfg(target_pointer_width = "64")]
-pub async fn file_digest<C: ChecksumHasher>(
+pub async fn file_digest(
     path: &Path,
     limits: &SystemInfo,
     db: &SqliteDB,
 ) -> io::Result<FileHashes> {
+    todo!("factory integration needed")
+    /*
 
     let current = now() as i64;
     let m = tokio::fs::metadata(path).await?;
@@ -50,4 +52,5 @@ pub async fn file_digest<C: ChecksumHasher>(
     drop(fd_permit);
     drop(mem_permit);
     Ok(map)
+    */
 }

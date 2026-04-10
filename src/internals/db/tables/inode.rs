@@ -5,10 +5,14 @@ use rusqlite::{
     types::{ToSqlOutput, FromSql, FromSqlError, ValueRef, ToSql},
     params, OptionalExtension, Transaction,
 };
-use super::{fs::{Dev}, checksums::{ChecksumPK,ChecksumData,HashDataStatus}, path::{PathPK}};
 use crate::internals::{
 	time::{PackedTime},
-	digest::{ChecksumHasher},
+	digest::{ChecksumData,ChecksumName},
+    db::tables::{
+        fs::{Dev},
+        checksums::{ChecksumPK,HashDataStatus},
+        path::{PathPK},
+    },
 };
 
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
@@ -182,7 +186,7 @@ ino = ?3"#,
 }
 
 /// Lookup a clean inode's checksum by file ID and checksum type
-pub fn lookup_inode_checksum<C: ChecksumHasher>(tx: &Transaction, fid: Fid) -> rusqlite::Result<Option<ChecksumData>> {
+pub fn lookup_inode_checksum(tx: &Transaction, fid: Fid, name: ChecksumName) -> rusqlite::Result<Option<ChecksumData>> {
     tx.query_row(
 r#"SELECT c.data AS checksum_data, c.kind AS checksum_kind
 FROM file_hashes AS f
@@ -195,7 +199,7 @@ WHERE f.dev = ?1
   AND f.ino = ?2
   AND c.kind = ?3
   AND i.hash_data_dirty = 0"#,
-        (fid.dev(), fid.ino(), C::kind()),
+        (fid.dev(), fid.ino(), name as i64),
         |row| ChecksumData::try_from(row)
     ).optional()
 }
@@ -206,10 +210,10 @@ mod tests {
     use crate::internals::{
         db::tables::{
             fs::{Dev, StatFS, FSMagic, insert_or_update_fs},
-            checksums::{ChecksumData, upsert_checksum},
+            checksums::{upsert_checksum},
             path::{upsert_path, clean_paths},
         },
-        digest::xxhash64::XXHash64Wrapper,
+        digest::{ChecksumName,ChecksumData},
     };
     use rusqlite::Connection;
     use std::fs::Metadata;
@@ -414,7 +418,7 @@ mod tests {
 
         update_inode_clean(&tx, fid, now).unwrap();
 
-        let result = lookup_inode_checksum::<XXHash64Wrapper>(&tx, fid).unwrap();
+        let result = lookup_inode_checksum(&tx, fid, ChecksumName::XXHash64).unwrap();
         assert!(result.is_some());
         assert_eq!(result.unwrap(), checksum);
     }
@@ -433,7 +437,7 @@ mod tests {
         let checksum_pk = upsert_checksum(&tx, &checksum).unwrap();
         set_inode_checksum(&tx, checksum_pk, fid).unwrap();
 
-        let result = lookup_inode_checksum::<XXHash64Wrapper>(&tx, fid).unwrap();
+        let result = lookup_inode_checksum(&tx, fid, ChecksumName::XXHash64).unwrap();
         assert!(result.is_none());
     }
 
@@ -444,7 +448,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let path1_pk = upsert_path(&tx, "/home/test/file1.txt").unwrap();
-        let path2_pk = upsert_path(&tx, "/home/test/file2.txt").unwrap();
 
         let meta = mock_file(1, 100, 1024);
         let now = 2000000000;

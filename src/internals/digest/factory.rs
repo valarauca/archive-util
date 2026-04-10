@@ -8,18 +8,25 @@ pub enum ChecksumName {
     Blake3 = 2,
 }
 
+/// Returns an identifier for a checksum
+pub trait ChecksumID {
+    fn get_checksum_id(&self) -> &[ChecksumName];
+}
+
 /// Contains finalized checksum Data
 #[derive(Clone,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
 pub enum ChecksumData {
     XXHash64([u8;8]),
     Blake3([u8;32]),
 }
-
-/// Returns an identifier for a checksum
-pub trait ChecksumID {
-    fn get_checksum_id(&self) -> &[ChecksumName];
+impl AsRef<[u8]> for ChecksumData {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::XXHash64(x) => x.as_ref(),
+            Self::Blake3(x) => x.as_ref(),
+        }
+    }
 }
-
 impl ChecksumID for ChecksumData {
     fn get_checksum_id(&self) -> &[ChecksumName] {
         match self {
@@ -27,16 +34,6 @@ impl ChecksumID for ChecksumData {
             Self::Blake3(_) => &[ChecksumName::Blake3] as &'static [ChecksumName],
         }
     }
-}
-
-/// Constructs checksums
-pub trait ChecksumFactory {
-
-    /// Construct a hasher with a specific name
-    fn build(&self, _name: ChecksumName) -> Box<dyn ChecksumHasher>;
-
-    /// Build a hasher that will perform multiple hashing operations at once
-    fn build_multi(&self, _name: &[ChecksumName]) -> Box<dyn ChecksumHasher>;
 }
 
 /// The actual checksum process
@@ -59,6 +56,19 @@ pub struct MultiHasher {
     ingested: usize,
     ids: Vec<ChecksumName>,
     hashes: Vec<Box<dyn ChecksumHasher>>,
+}
+impl MultiHasher {
+    pub fn new(names: &[ChecksumName]) -> Self {
+        use super::{checksum_factory_single};
+        let ids = names.iter().cloned().collect();
+        let hashes = names.iter().map(|name| checksum_factory_single(*name)).collect();
+        Self {
+            is_fresh: true,
+            ingested: 0,
+            ids,
+            hashes,
+        }
+    }
 }
 impl ChecksumID for MultiHasher {
     fn get_checksum_id(&self) -> &[ChecksumName] {

@@ -6,42 +6,41 @@ use std::{
     collections::btree_map::{Entry,BTreeMap},
 };
 
-use crate::internals::{
-    digest::{ChecksumHasher},
-    db::tables::checksums::{ChecksumData},
-};
+use crate::internals::digest::{ChecksumData,ChecksumHasher,ChecksumNames};
 use super::{Extent,FileMap,MemoryMap};
+
+use smallvec::{SmallVec};
 
 
 #[derive(Debug, Clone)]
 #[cfg(target_pointer_width = "64")]
 pub struct ExtentHash {
     extent: Extent,
-    hash: ChecksumData,
+    hash: SmallVec<[ChecksumData;1]>,
 }
 
 
 #[derive(Debug, Clone)]
 pub struct FileHashes {
     pub size: usize,
-    pub checksum: ChecksumData,
+    pub checksum: SmallVec<[ChecksumData;1]>,
     pub extents: Option<Box<[ExtentHash]>>,
 }
 impl FileHashes {
     /// Bare minimum FileHashes structure can store
-    pub fn new_minimal(size: usize, checksum: ChecksumData) -> Self {
+    pub fn new_minimal(size: usize) -> Self {
         Self {
             size,
-            checksum,
+            checksum: SmallVec::new(),
             extents: None,
         }
     }
 }
 
+/// TODO: What we hash should be adjustable
+
 /// Just a hash a file without doing extent stuff
-pub fn file_hasher<C>(f: &File, io_size: usize, fsize: usize) -> io::Result<FileHashes>
-where
-    C: ChecksumHasher,
+pub fn file_hasher(f: &File, io_size: usize, fsize: usize, hashers: &[ChecksumName]) -> io::Result<FileHashes>
 {
     let mmap = MemoryMap::new(&f, fsize)?;
     let mut whole_file = C::new();

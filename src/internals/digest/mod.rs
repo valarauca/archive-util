@@ -1,23 +1,28 @@
-use rusqlite::{ToSql};
 
-pub mod xxhash64;
-pub mod blake3;
+mod xxhash64;
+use self::xxhash64::new_xxhash64;
+
+mod blake3;
+use self::blake3::new_blake3;
 
 pub mod factory;
+pub use self::factory::{ChecksumName,ChecksumID,ChecksumData,ChecksumHasher};
+use self::factory::{MultiHasher};
 
-use crate::internals::db::tables::checksums::{ChecksumData};
 
-/// The contract a checksum must obey
-pub trait ChecksumHasher: Sized {
-    type ChecksumKind: Sized + Eq + Copy + Ord + ToSql;
+pub fn checksum_factory_single(name: ChecksumName) -> Box<dyn ChecksumHasher> {
+    match name {
+        ChecksumName::XXHash64 => Box::new(new_xxhash64()),
+        ChecksumName::Blake3 => Box::new(new_blake3()),
+    }
+}
 
-    fn new() -> Self;
-    fn kind() -> Self::ChecksumKind;
-
-    fn update(&mut self, data: &[u8]);
-    fn finish(&mut self) -> ChecksumData;
-    fn reset(&mut self);
-
-    #[cfg(target_pointer_width="64")]
-    fn total_hashed(&self) -> usize;
+pub fn checksum_factory_multi(name: &[ChecksumName]) -> Box<dyn ChecksumHasher> {
+    if name.is_empty() {
+        panic!("cannot construct a hasher with no data");
+    } else if name.len() == 1 {
+        checksum_factory_single(name[0])
+    } else {
+        Box::new(MultiHasher::new(name))
+    }
 }

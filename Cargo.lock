@@ -81,6 +81,7 @@ dependencies = [
  "libc",
  "rusqlite",
  "serde",
+ "smallvec",
  "tokio",
  "tokio-stream",
  "toml",

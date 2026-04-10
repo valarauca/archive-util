@@ -12,7 +12,7 @@ use rusqlite::{
 };
 
 use crate::internals::{
-    digest::{ChecksumHasher},
+    digest::{ChecksumName,ChecksumData},
     fs::{
         native_wrappers::{get_fs_info_path},
     },
@@ -20,7 +20,7 @@ use crate::internals::{
         inode::{lookup_inode_checksum,upsert_inode,set_inode_path,Fid,set_inode_checksum},
         fs::{fs_exists,insert_or_update_fs},
         path::{upsert_path},
-        checksums::{ChecksumData,upsert_checksum},
+        checksums::{upsert_checksum},
     },
 };
 
@@ -39,10 +39,10 @@ impl SQLiteDB {
     }
 
     /// Inspect DB to see if we have checksum data on a inode
-    pub async fn lookup_inode_checksum<C: ChecksumHasher>(&self, fid: Fid) -> rusqlite::Result<Option<ChecksumData>> {
+    pub async fn lookup_inode_checksum(&self, fid: Fid, name: ChecksumName) -> rusqlite::Result<Option<ChecksumData>> {
         self.access_concurrent(move |con| -> rusqlite::Result<Option<ChecksumData>> {
             let tx = con.unchecked_transaction()?;
-            lookup_inode_checksum::<C>(&tx, fid)
+            lookup_inode_checksum(&tx, fid, name)
         }).await
     }
 
@@ -98,7 +98,10 @@ impl SQLiteDB {
 mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
-    use crate::internals::db::tables::checksums::ChecksumData;
+    use crate::internals::{
+        digest::{ChecksumData},
+        db::tables::inode::{update_inode_clean},
+    };
 
     #[derive(Clone)]
     struct MockMetadata {

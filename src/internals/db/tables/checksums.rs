@@ -3,6 +3,10 @@ use rusqlite::{
     Transaction,
 };
 
+use crate::{
+    internals::digest::factory::{ChecksumName,ChecksumData,ChecksumID},
+};
+
 /// Information about the status of the hash data.
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
 #[repr(i64)]
@@ -27,37 +31,9 @@ impl ToSql for HashDataStatus {
     }
 }
 
-#[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
-#[repr(i64)]
-pub enum ChecksumKind {
-    XXHash64 = 1,
-    Blake3 = 2,
-}
-impl ToSql for ChecksumKind {
+impl ToSql for ChecksumName {
     fn to_sql(&self) -> Result<ToSqlOutput<'_>, rusqlite::Error> {
         Ok(ToSqlOutput::from(*self as i64))
-    }
-}
-
-/// Stores checksum data
-#[derive(Clone,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
-pub enum ChecksumData {
-    XXHash64([u8;8]),
-    Blake3([u8;32]),
-}
-impl ChecksumData {
-    fn kind(&self) -> i64 {
-        match self {
-            ChecksumData::XXHash64(_) => 1,
-            ChecksumData::Blake3(_) => 2,
-        }
-    }
-
-    fn data(&self) -> &[u8] {
-        match self {
-            ChecksumData::XXHash64(inner) => inner.as_ref(),
-            ChecksumData::Blake3(inner) => inner.as_ref(),
-        }
     }
 }
 impl std::convert::TryFrom<&rusqlite::Row<'_>> for ChecksumData {
@@ -92,8 +68,8 @@ impl ToSql for ChecksumPK {
 
 /// Upsert a checksum into the database
 pub fn upsert_checksum(t: &Transaction, checksum: &ChecksumData) -> rusqlite::Result<ChecksumPK> {
-    let kind = checksum.kind();
-    let data = checksum.data();
+    let kind = checksum.get_checksum_id()[0] as i64;
+    let data = checksum.as_ref();
     t.query_row(
         "insert into checksum_data (kind, data) values (?1, ?2) on conflict(kind, data) do update set kind = kind returning id",
         (kind, data,),
