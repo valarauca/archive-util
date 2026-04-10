@@ -17,7 +17,7 @@ use crate::internals::{
         native_wrappers::{get_fs_info_path},
     },
     db::tables::{
-        inode::{lookup_inode_checksum,upsert_inode,update_inode_clean,set_inode_path,set_inode_checksum,Fid},
+        inode::{lookup_inode_checksum,upsert_inode,set_inode_path,Fid,set_inode_checksum},
         fs::{fs_exists,insert_or_update_fs},
         path::{upsert_path},
         checksums::{ChecksumData,upsert_checksum},

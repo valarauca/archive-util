@@ -10,7 +10,7 @@ use crate::internals::{
     digest::{ChecksumHasher},
     db::tables::checksums::{ChecksumData},
 };
-use super::{Extent,read_extents,FileMap,MemoryMap};
+use super::{Extent,FileMap,MemoryMap};
 
 
 #[derive(Debug, Clone)]

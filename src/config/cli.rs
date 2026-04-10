@@ -1,5 +1,5 @@
 use std::{
-    path::{Path,PathBuf},
+    path::{PathBuf},
 };
 
 use clap::{Parser,Subcommand};

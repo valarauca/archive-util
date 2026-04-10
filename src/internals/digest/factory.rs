@@ -17,14 +17,14 @@ pub enum ChecksumData {
 
 /// Returns an identifier for a checksum
 pub trait ChecksumID {
-    fn get_id(&self) -> ChecksumName;
+    fn get_checksum_id(&self) -> &[ChecksumName];
 }
 
 impl ChecksumID for ChecksumData {
-    fn get_id(&self) -> ChecksumName {
+    fn get_checksum_id(&self) -> &[ChecksumName] {
         match self {
-            Self::XXHash64(_) => ChecksumName::XXHash64,
-            Self::Blake3(_) => ChecksumName::Blake3,
+            Self::XXHash64(_) => &[ChecksumName::XXHash64]as &'static [ChecksumName],
+            Self::Blake3(_) => &[ChecksumName::Blake3] as &'static [ChecksumName],
         }
     }
 }
@@ -40,7 +40,7 @@ pub trait ChecksumFactory {
 }
 
 /// The actual checksum process
-pub trait ChecksumHasher {
+pub trait ChecksumHasher: ChecksumID {
 
     fn update(&mut self, _data: &[u8]);
 
@@ -57,12 +57,26 @@ pub trait ChecksumHasher {
 pub struct MultiHasher {
     is_fresh: bool,
     ingested: usize,
+    ids: Vec<ChecksumName>,
     hashes: Vec<Box<dyn ChecksumHasher>>,
 }
+impl ChecksumID for MultiHasher {
+    fn get_checksum_id(&self) -> &[ChecksumName] {
+        debug_assert!(
+            self.hashes.iter()
+                .map(|h| h.get_checksum_id())
+                .zip(self.ids.iter())
+                .all(|(h,id): (&[ChecksumName], &ChecksumName)| h.len() == 1 && id == &h[0]));
+
+        self.ids.as_slice()
+    }
+}
 impl ChecksumHasher for MultiHasher {
+
     fn is_fresh(&self) -> bool {
         self.is_fresh
     }
+
     fn total_hashed(&self) -> usize {
         self.ingested
     }
