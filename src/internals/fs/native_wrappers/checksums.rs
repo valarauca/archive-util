@@ -7,7 +7,10 @@ use std::{
     os::unix::fs::MetadataExt,
 };
 
-use crate::internals::digest::{ChecksumData,ChecksumHasher,ChecksumName,checksum_factory,GetChecksum};
+use crate::internals::{
+    digest::{ChecksumData,ChecksumHasher,ChecksumName,checksum_factory,GetChecksum},
+    time::{TimeStamp},
+};
 use super::{Extent,FileMap,MemoryMap,ExtentFlagsTrait,ExtentFlags};
 
 use smallvec::{SmallVec};
@@ -35,6 +38,7 @@ impl ExtentFlagsTrait for ExtentData { }
 pub struct FileInfo {
     pub checksum: SmallVec<[ChecksumData;1]>,
     pub extents: Box<[ExtentData]>,
+    pub snapshot: TimeStamp,
     pub metadata: std::fs::Metadata,
 }
 impl GetChecksum for FileInfo {
@@ -68,6 +72,7 @@ pub fn prepare_file_info(
     file: File,
     metadata: Metadata,
     extents: Box<[Extent]>,
+    snapshot: TimeStamp,
     hashes: &[ChecksumName],
     extent_hashes: bool
 ) -> io::Result<FileInfo> {
@@ -103,7 +108,7 @@ pub fn prepare_file_info(
     let checksum = whole_file_hasher.finalize_and_reset();
     let extents = per_extent_hasher.finalize();
     let metadata = metadata.clone();
-    Ok(FileInfo { extents, checksum, metadata })
+    Ok(FileInfo { extents, checksum, metadata, snapshot })
 }
 
 const ZERO_PAGE: [u8;4096] = [0u8;4096];

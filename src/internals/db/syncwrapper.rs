@@ -13,9 +13,8 @@ use rusqlite::{
 
 use crate::internals::{
     digest::{ChecksumName,ChecksumData},
-    fs::{
-        native_wrappers::{get_fs_info_path},
-    },
+    fs::native_wrappers::{get_fs_info_path},
+    time::{TimeStamp},
     db::tables::{
         inode::{lookup_inode_checksum,upsert_inode,set_inode_path,Fid,set_inode_checksum},
         fs::{fs_exists,insert_or_update_fs},
@@ -47,7 +46,7 @@ impl SQLiteDB {
     }
 
     /// Provides a means to concurrently update a file systems descriptor
-    pub async fn update_node_during_fs_walk<M>(&self, stat: M, path: String, now: i64) -> anyhow::Result<()>
+    pub async fn update_node_during_fs_walk<M>(&self, stat: M, path: String, now: TimeStamp) -> anyhow::Result<()>
     where
         M: MetadataExt + Sized + Send + 'static,
     {
@@ -101,6 +100,7 @@ mod tests {
     use crate::internals::{
         digest::{ChecksumData},
         db::tables::inode::{update_inode_clean},
+        time::{now,datetime_to_packed},
     };
 
     #[derive(Clone)]
@@ -168,7 +168,7 @@ mod tests {
     async fn test_update_node_during_fs_walk_inserts_new_inode() {
         let db = setup_test_db().await;
         let meta = mock_file(1, 1024);
-        let now = 2000000000;
+        let now = now();
 
         db.update_node_during_fs_walk(meta, "/test/file.txt".to_string(), now).await.unwrap();
 
@@ -191,14 +191,15 @@ mod tests {
     async fn test_update_node_during_fs_walk_updates_existing_inode() {
         let db = setup_test_db().await;
         let meta = mock_file(1, 1024);
-        let now = 2000000000;
+        let now = now();
 
         let meta1 = meta.clone();
         db.update_node_during_fs_walk(meta1, "/test/file.txt".to_string(), now).await.unwrap();
 
         let mut meta2 = meta.clone();
         meta2.size = 1024;
-        db.update_node_during_fs_walk(meta2, "/test/file.txt".to_string(), now + 1000).await.unwrap();
+        let _later = datetime_to_packed(now.to_chrono().checked_add_days(chrono::Days::new(5)).unwrap()).unwrap();
+        db.update_node_during_fs_walk(meta2, "/test/file.txt".to_string(), now).await.unwrap();
 
         let count = db.access_concurrent(|conn| -> anyhow::Result<i64> {
             let tx = conn.unchecked_transaction()?;
@@ -217,7 +218,7 @@ mod tests {
     async fn test_update_node_during_fs_walk_marks_dirty_on_metadata_change() {
         let db = setup_test_db().await;
         let meta = mock_file(1, 1024);
-        let now = 2000000000;
+        let now = now();
 
         let meta1 = meta.clone();
         db.update_node_during_fs_walk(meta1, "/test/file.txt".to_string(), now).await.unwrap();
@@ -237,7 +238,8 @@ mod tests {
         let mut meta3 = meta.clone();
         meta3.size = 2046;
         meta3.mtime = 3000000000;
-        db.update_node_during_fs_walk(meta3, "/test/file.txt".to_string(), now + 1000).await.unwrap();
+        let later = datetime_to_packed(now.to_chrono().checked_add_days(chrono::Days::new(5)).unwrap()).unwrap();
+        db.update_node_during_fs_walk(meta3, "/test/file.txt".to_string(), later).await.unwrap();
 
         let (hash_status, hash_count) = db.access_concurrent(|conn| -> anyhow::Result<(i64, i64)> {
             let tx = conn.unchecked_transaction()?;
@@ -262,7 +264,7 @@ mod tests {
     async fn test_update_node_during_fs_walk_preserves_clean_when_unchanged() {
         let db = setup_test_db().await;
         let meta = mock_file(1, 1024);
-        let now = 2000000000;
+        let now = now();
 
         let meta1 = meta.clone();
         db.update_node_during_fs_walk(meta1, "/test/file.txt".to_string(), now).await.unwrap();
@@ -280,7 +282,8 @@ mod tests {
         }).await.unwrap();
 
         let meta3 = meta.clone();
-        db.update_node_during_fs_walk(meta3, "/test/file.txt".to_string(), now + 1000).await.unwrap();
+        let later = datetime_to_packed(now.to_chrono().checked_add_days(chrono::Days::new(5)).unwrap()).unwrap();
+        db.update_node_during_fs_walk(meta3, "/test/file.txt".to_string(), later).await.unwrap();
 
         let (hash_status, hash_count) = db.access_concurrent(|conn| -> anyhow::Result<(i64, i64)> {
             let tx = conn.unchecked_transaction()?;
@@ -305,7 +308,7 @@ mod tests {
     async fn test_update_node_during_fs_walk_creates_path_relationship() {
         let db = setup_test_db().await;
         let meta = mock_file(1, 1024);
-        let now = 2000000000;
+        let now = now();
 
         db.update_node_during_fs_walk(meta, "/test/file.txt".to_string(), now).await.unwrap();
 
