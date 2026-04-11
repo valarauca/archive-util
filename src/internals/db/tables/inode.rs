@@ -120,9 +120,9 @@ returning hash_data_dirty"#,
             is_dir,
             is_file,
             is_symlink,
-            atime as i64,
-            mtime as i64,
-            ctime as i64,
+            atime,
+            mtime,
+            ctime,
             now as i64
         ],
         |r| r.get::<_,HashDataStatus>(0)

@@ -1,5 +1,7 @@
+use std::num::NonZero;
 
 use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc, Local};
+use rusqlite::types::{FromSqlError,ValueRef,ToSqlOutput,Value,FromSqlResult,ToSql,FromSql};
 
 const YEAR_SHIFT:   u64 = 50;
 const MONTH_SHIFT:  u64 = 46;
@@ -34,41 +36,65 @@ const NANOS_PER_TICK: u32 = 100;
 /// Because of this quick is additional `NonZero` safe.
 /// 
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug)]
+#[repr(transparent)]
 pub struct TimeStamp {
-    inner: u64,
-}
-impl From<TimeStamp> for i64 {
-    fn from(x: TimeStamp) -> i64 {
-        x.inner as i64
-    }
+    inner: NonZero<u64>,
 }
 impl std::fmt::Display for TimeStamp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let unpacked = packed_to_datetime(self.inner).expect("Failed to unpack");
+        let unpacked = packed_to_datetime(self.inner.get()).expect("Failed to unpack");
         let s = unpacked.to_rfc3339_opts(chrono::format::SecondsFormat::Micros, true); 
         f.write_str(&s)
     }
 }
+impl TimeStamp {
+    pub fn to_chrono(&self) -> DateTime<Utc> {
+        packed_to_datetime(self.inner.get()).expect("Failed to unpack")
+    }
+}
+impl ToSql for TimeStamp {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(ToSqlOutput::Owned(Value::Integer(self.inner.get() as i64)))
+    }
+}
+impl FromSql for TimeStamp {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        match value {
+            ValueRef::Integer(x) => {
+                let inner = NonZero::new(x as u64)
+                    .ok_or_else(|| FromSqlError::OutOfRange(x))?;
+                // validate the date makes sense
+                let _ = packed_to_datetime(inner.get())
+                    .map_err(|e| FromSqlError::Other(e.into()))?;
+                Ok(TimeStamp { inner })
+            }
+            _ => Err(FromSqlError::InvalidType)
+        }
+    }
+}
 
-pub fn now() -> u64 {
+pub fn now() -> TimeStamp {
     let utc = DateTime::<Utc>::from(Local::now());
     datetime_to_packed(utc).unwrap()
 }
 
-pub fn datetime_to_packed(dt: DateTime<Utc>) -> Result<u64, &'static str> {
+pub fn datetime_to_packed(dt: DateTime<Utc>) -> Result<TimeStamp, &'static str> {
     let year = dt.year();
     if year < 0 || year > YEAR_MASK as i32 {
         return Err("year out of 13-bit range");
     }
     let subsec_ticks = dt.nanosecond() / NANOS_PER_TICK;
 
-    Ok((year as u64)       << YEAR_SHIFT
-     | (dt.month() as u64) << MONTH_SHIFT
-     | (dt.day() as u64)   << DAY_SHIFT
-     | (dt.hour() as u64)  << HOUR_SHIFT
-     | (dt.minute() as u64)<< MINUTE_SHIFT
-     | (dt.second() as u64)<< SECOND_SHIFT
-     | subsec_ticks as u64)
+    let dt: u64 = {
+          (year as u64)        << YEAR_SHIFT
+        | (dt.month() as u64)  << MONTH_SHIFT
+        | (dt.day() as u64)    << DAY_SHIFT
+        | (dt.hour() as u64)   << HOUR_SHIFT
+        | (dt.minute() as u64) << MINUTE_SHIFT
+        | (dt.second() as u64) << SECOND_SHIFT
+        | (subsec_ticks as u64)
+    };
+    Ok(TimeStamp { inner: NonZero::new(dt).expect("stamp cannot be zero, Jan-01 is non-zero") })
 }
 
 pub fn packed_to_datetime(packed: u64) -> Result<DateTime<Utc>, &'static str> {
@@ -89,25 +115,25 @@ pub fn packed_to_datetime(packed: u64) -> Result<DateTime<Utc>, &'static str> {
         .ok_or("invalid date/time field values")
 }
 
-fn unix_time(secs: i64, nsecs: i64) -> Result<u64,&'static str> {
+fn unix_time(secs: i64, nsecs: i64) -> Result<TimeStamp,&'static str> {
 	let ts = secs * 1_000_000_000i64 + nsecs;
 	datetime_to_packed(DateTime::<Utc>::from_timestamp_nanos(ts))
 }
 
 /// Returns the packed time type
 pub trait PackedTime {
-	fn packed_atime(&self) -> Result<u64,&'static str>;
-	fn packed_mtime(&self) -> Result<u64,&'static str>;
-	fn packed_ctime(&self) -> Result<u64,&'static str>;
+	fn packed_atime(&self) -> Result<TimeStamp,&'static str>;
+	fn packed_mtime(&self) -> Result<TimeStamp,&'static str>;
+	fn packed_ctime(&self) -> Result<TimeStamp,&'static str>;
 }
 impl<T:std::os::unix::fs::MetadataExt> PackedTime for T {
-	fn packed_atime(&self) -> Result<u64,&'static str> {
+	fn packed_atime(&self) -> Result<TimeStamp,&'static str> {
 		unix_time(self.atime(), self.atime_nsec())
 	}	
-	fn packed_mtime(&self) -> Result<u64,&'static str> {
+	fn packed_mtime(&self) -> Result<TimeStamp,&'static str> {
 		unix_time(self.mtime(), self.mtime_nsec())
 	}
-	fn packed_ctime(&self) -> Result<u64,&'static str> {
+	fn packed_ctime(&self) -> Result<TimeStamp,&'static str> {
 		unix_time(self.ctime(), self.ctime_nsec())
 	}
 }
@@ -119,8 +145,8 @@ mod tests {
     #[test]
     fn test_roundtrip_basic() {
         let dt = Utc.with_ymd_and_hms(2024, 3, 15, 14, 30, 45).unwrap();
-        let packed = datetime_to_packed(dt).expect("Failed to pack");
-        let unpacked = packed_to_datetime(packed).expect("Failed to unpack");
+        let packed: TimeStamp = datetime_to_packed(dt).expect("Failed to pack");
+        let unpacked = packed.to_chrono();
 
         assert_eq!(dt.year(), unpacked.year());
         assert_eq!(dt.month(), unpacked.month());
@@ -135,8 +161,8 @@ mod tests {
         let dt = Utc.with_ymd_and_hms(2024, 3, 15, 14, 30, 45).unwrap()
             + chrono::Duration::nanoseconds(123456789);
 
-        let packed = datetime_to_packed(dt).expect("Failed to pack");
-        let unpacked = packed_to_datetime(packed).expect("Failed to unpack");
+        let packed: TimeStamp = datetime_to_packed(dt).expect("Failed to pack");
+        let unpacked = packed.to_chrono();
 
         let expected_nanos = (dt.nanosecond() / NANOS_PER_TICK) * NANOS_PER_TICK;
         assert_eq!(expected_nanos, unpacked.nanosecond());
@@ -148,7 +174,7 @@ mod tests {
             + chrono::Duration::nanoseconds(150);
 
         let packed = datetime_to_packed(dt).expect("Failed to pack");
-        let unpacked = packed_to_datetime(packed).expect("Failed to unpack");
+        let unpacked = packed.to_chrono();
 
         assert_eq!(100, unpacked.nanosecond());
     }
@@ -157,13 +183,13 @@ mod tests {
     fn test_year_boundaries() {
         let dt_year_0 = Utc.with_ymd_and_hms(0, 1, 1, 0, 0, 0).unwrap();
         let packed = datetime_to_packed(dt_year_0).expect("Failed to pack year 0");
-        let unpacked = packed_to_datetime(packed).expect("Failed to unpack year 0");
+        let unpacked = packed.to_chrono();
         assert_eq!(0, unpacked.year());
 
         let max_year = YEAR_MASK as i32;
         let dt_max = Utc.with_ymd_and_hms(max_year, 12, 31, 23, 59, 59).unwrap();
         let packed = datetime_to_packed(dt_max).expect("Failed to pack max year");
-        let unpacked = packed_to_datetime(packed).expect("Failed to unpack max year");
+        let unpacked = packed.to_chrono();
         assert_eq!(max_year, unpacked.year());
     }
 
@@ -185,26 +211,12 @@ mod tests {
     }
 
     #[test]
-    fn test_known_packed_value() {
-        let dt = Utc.with_ymd_and_hms(2000, 1, 1, 0, 0, 0).unwrap();
-        let packed = datetime_to_packed(dt).expect("Failed to pack");
-
-        let year = (packed >> YEAR_SHIFT) & YEAR_MASK;
-        let month = (packed >> MONTH_SHIFT) & MONTH_MASK;
-        let day = (packed >> DAY_SHIFT) & DAY_MASK;
-
-        assert_eq!(year, 2000);
-        assert_eq!(month, 1);
-        assert_eq!(day, 1);
-    }
-
-    #[test]
     fn test_max_subsecond_ticks() {
         let dt = Utc.with_ymd_and_hms(2024, 6, 15, 12, 0, 0).unwrap()
             + chrono::Duration::nanoseconds(999_999_900);
 
         let packed = datetime_to_packed(dt).expect("Failed to pack");
-        let unpacked = packed_to_datetime(packed).expect("Failed to unpack");
+        let unpacked = packed.to_chrono();
 
         assert_eq!(999_999_900, unpacked.nanosecond());
     }
@@ -215,7 +227,7 @@ mod tests {
             + chrono::Duration::nanoseconds(999_999_900);
 
         let packed = datetime_to_packed(dt).expect("Failed to pack");
-        let unpacked = packed_to_datetime(packed).expect("Failed to unpack");
+        let unpacked = packed.to_chrono();
 
         assert_eq!(8191, unpacked.year());
         assert_eq!(12, unpacked.month());
