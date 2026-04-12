@@ -5,6 +5,7 @@ use std::{
     os::unix::io::AsRawFd,
     ptr::from_mut,
 };
+use serde::{Serialize,Deserialize};
 
 const FS_IOC_FIEMAP: u64 = 0xC020660B;
 
@@ -12,17 +13,17 @@ const FIEMAP_FLAG_SYNC: u32 = 1;
 const FIEMAP_FLAG_XATTR: u32 = 2;
 const FIEMAP_FLAG_CACHE: u32 = 4;
 const FIEMAP_FLAGS_COMPAT: u32 = 3;
-const FIEMAP_EXTENT_LAST: u32 = 1;
-const FIEMAP_EXTENT_UNKNOWN: u32 = 2;
-const FIEMAP_EXTENT_DELALLOC: u32 = 4;
-const FIEMAP_EXTENT_ENCODED: u32 = 8;
-const FIEMAP_EXTENT_DATA_ENCRYPTED: u32 = 128;
-const FIEMAP_EXTENT_NOT_ALIGNED: u32 = 256;
-const FIEMAP_EXTENT_DATA_INLINE: u32 = 512;
-const FIEMAP_EXTENT_DATA_TAIL: u32 = 1024;
-const FIEMAP_EXTENT_UNWRITTEN: u32 = 2048;
-const FIEMAP_EXTENT_MERGED: u32 = 4096;
-const FIEMAP_EXTENT_SHARED: u32 = 8192;
+pub const FIEMAP_EXTENT_LAST: u32 = 1;
+pub const FIEMAP_EXTENT_UNKNOWN: u32 = 2;
+pub const FIEMAP_EXTENT_DELALLOC: u32 = 4;
+pub const FIEMAP_EXTENT_ENCODED: u32 = 8;
+pub const FIEMAP_EXTENT_DATA_ENCRYPTED: u32 = 128;
+pub const FIEMAP_EXTENT_NOT_ALIGNED: u32 = 256;
+pub const FIEMAP_EXTENT_DATA_INLINE: u32 = 512;
+pub const FIEMAP_EXTENT_DATA_TAIL: u32 = 1024;
+pub const FIEMAP_EXTENT_UNWRITTEN: u32 = 2048;
+pub const FIEMAP_EXTENT_MERGED: u32 = 4096;
+pub const FIEMAP_EXTENT_SHARED: u32 = 8192;
 const KNOWN_FLAGS: &'static [(u32,&'static str)] = &[
     (FIEMAP_EXTENT_LAST,stringify!(FIEMAP_EXTENT_LAST)),
     (FIEMAP_EXTENT_UNKNOWN,stringify!(FIEMAP_EXTENT_UNKNOWN)),
@@ -38,12 +39,28 @@ const KNOWN_FLAGS: &'static [(u32,&'static str)] = &[
 ];
 
 
-#[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord)]
+#[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Serialize,Deserialize)]
 #[repr(transparent)]
+#[serde(transparent)]
 pub struct ExtentFlags(u32);
 impl Default for ExtentFlags {
     fn default() -> Self {
         Self(0u32)
+    }
+}
+impl From<u32> for ExtentFlags {
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+impl std::ops::BitOrAssign<u32> for ExtentFlags {
+    fn bitor_assign(&mut self, rhs: u32) {
+        self.0 |= rhs;
+    }
+}
+impl std::ops::BitAndAssign<u32> for ExtentFlags {
+    fn bitand_assign(&mut self, rhs: u32) {
+        self.0 &= rhs;
     }
 }
 impl AsRef<ExtentFlags> for ExtentFlags { fn as_ref(&self) -> &Self { self } }
@@ -137,7 +154,7 @@ impl std::fmt::Debug for ExtentFlags {
 ///
 /// One important thing to note is that a files extents may not necessarily be continious.
 /// If the file is sparse this may create voids.
-#[derive(Clone,Debug)]
+#[derive(Clone,Debug,Serialize,Deserialize)]
 #[cfg(target_pointer_width = "64")]
 pub struct Extent {
     pub file_range: Range<usize>,
@@ -176,7 +193,7 @@ struct FIEMapBuffer {
     fm_extents: [FIEMapExtent; BUFFER_EXTENT_COUNT],
 }
 
-#[derive(Clone,Debug)]
+#[derive(Clone,Debug,Serialize,Deserialize)]
 #[cfg(target_pointer_width = "64")]
 pub struct FileMap {
     pub size: usize,
@@ -196,6 +213,10 @@ impl FileMap {
 pub fn read_extents(file: &File) -> io::Result<FileMap> {
     let metadata = file.metadata()?;
     let file_len = metadata.len();
+
+    if file_len > (i64::MAX as u64) {
+        return Err(io::Error::new(io::ErrorKind::Other, "file size too large, linux i64::MAX is the limit of file size"));
+    }
     
     if file_len == 0 {
         return Ok(FileMap {
@@ -226,7 +247,7 @@ fn walk_extents(
 ) -> io::Result<()> {
     let mut position = 0usize;
     loop {
-        let fresh = unsafe { get_extents(fd, position, flags, buffer)? };
+        let fresh = get_extents(fd, position, flags, buffer)?;
         debug_assert!(fresh == buffer.fm_mapped_extents);
 
         if fresh == 0 {
@@ -263,11 +284,12 @@ fn walk_extents(
             }
         }
     }
+
     Ok(())
 }
 
 #[cfg(target_pointer_width = "64")]
-unsafe fn get_extents(
+fn get_extents(
     fd: std::os::fd::RawFd,
     start: usize,
     flags: u32,
@@ -279,6 +301,7 @@ unsafe fn get_extents(
     buffer.fm_length = (usize::MAX - start) as u64;
     buffer.fm_extent_count = BUFFER_EXTENT_COUNT as u32;
 
+    // SAFETY: arguments are all valid
     let rc = unsafe { libc::ioctl(fd, FS_IOC_FIEMAP as _, from_mut(buffer)) };
     if rc != 0 {
         return Err(io::Error::last_os_error());

@@ -1,5 +1,6 @@
 use std::{
     path::{PathBuf},
+    io::{Write},
 };
 
 use clap::{Parser,Subcommand,ValueEnum};
@@ -78,8 +79,15 @@ impl Command {
 
 #[derive(Subcommand,Debug,Clone)]
 pub enum InternalsCommand {
+    #[command(name = "fiemap", about = "pretty prints fiemap data")]
     Fiemap {
         path: PathBuf,
+    },
+    #[command(name = "fiemap-dump", about = "dumps FIEMap data to a JSON file")]
+    FiemapDump {
+        path: PathBuf,
+        #[arg(short='o',long="output", help = "file to write the fiemap information to")]
+        output: Option<PathBuf>,
     },
     Search {
         path: PathBuf,
@@ -116,6 +124,20 @@ impl InternalsCommand {
                 let f = std::fs::OpenOptions::new().read(true).write(false).open(&path)?;
                 let map = crate::internals::fs::native_wrappers::read_extents(&f)?;
                 println!("{:#?}", &map);
+                Ok(())
+            },
+            InternalsCommand::FiemapDump { path, output } => {
+                let f = std::fs::OpenOptions::new().read(true).write(false).open(&path)?;
+                let map = crate::internals::fs::native_wrappers::read_extents(&f)?;
+                let s = serde_json::to_string(&map).unwrap();
+                match output {
+                    None => println!("{}", &s),
+                    Some(output) => {
+                        let mut f2 = std::fs::OpenOptions::new().read(true).write(true).create(true).open(output)?;
+                        f2.write_all(s.as_bytes())?;
+                        f2.sync_all()?;
+                    }
+                };
                 Ok(())
             },
             /*todo*/
