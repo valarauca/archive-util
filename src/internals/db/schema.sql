@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS extent (
   start integer not null,
   dev integer not null references fs(dev) on delete cascade,
   logical_length integer not null,
+  is_aligned integer not null check (is_aligned in (0,1)),
   is_compressed integer not null check (is_compressed in (0,1)),
   is_encrypted integer not null check (is_encrypted in (0,1)),
   is_shared integer not null check (is_shared in (0,1)),
