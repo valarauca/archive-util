@@ -7,6 +7,7 @@ mod mmap;
 mod copy_file_range;
 mod limits;
 mod checksums;
+mod copy_file;
 
 pub use self::fsstat::{get_fs_info,get_fs_info_path};
 pub use self::reflink::{reflink};

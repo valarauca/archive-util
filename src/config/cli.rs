@@ -79,12 +79,9 @@ impl Command {
 
 #[derive(Subcommand,Debug,Clone)]
 pub enum InternalsCommand {
-    #[command(name = "fiemap", about = "pretty prints fiemap data")]
+    #[command(about="dumps information about the extent map")]
     Fiemap {
-        path: PathBuf,
-    },
-    #[command(name = "fiemap-dump", about = "dumps FIEMap data to a JSON file")]
-    FiemapDump {
+        #[arg(help = "file whos extent map will be read")]
         path: PathBuf,
         #[arg(short='o',long="output", help = "file to write the fiemap information to")]
         output: Option<PathBuf>,
@@ -100,9 +97,14 @@ pub enum InternalsCommand {
         #[arg(long="no-follow-symlinks",help="do not follow symlinks")]
         no_follow_symlinks: Option<bool>,
     },
+    #[command(about="reflinks 2 files")]
     Reflink {
+        #[arg(help="source, already existing file")]
         src: PathBuf,
+        #[arg(help="destination, to be created file")]
         dst: PathBuf,
+        #[arg(short='y', long="yes", help="confirm to remove/truncate already present files")]
+        yes: Option<bool>,
     },
     Hardlink {
         src: PathBuf,
@@ -120,24 +122,33 @@ pub enum InternalsCommand {
 impl InternalsCommand {
     pub fn exec(&self) -> anyhow::Result<()> {
         match self {
-            InternalsCommand::Fiemap { path } => {
+            InternalsCommand::Fiemap { path, output } => {
                 let f = std::fs::OpenOptions::new().read(true).write(false).open(&path)?;
                 let map = crate::internals::fs::native_wrappers::read_extents(&f)?;
-                println!("{:#?}", &map);
-                Ok(())
-            },
-            InternalsCommand::FiemapDump { path, output } => {
-                let f = std::fs::OpenOptions::new().read(true).write(false).open(&path)?;
-                let map = crate::internals::fs::native_wrappers::read_extents(&f)?;
-                let s = serde_json::to_string(&map).unwrap();
                 match output {
-                    None => println!("{}", &s),
+                    None => println!("{:#?}", &map),
                     Some(output) => {
+                        let s = serde_json::to_string(&map).unwrap();
                         let mut f2 = std::fs::OpenOptions::new().read(true).write(true).create(true).open(output)?;
                         f2.write_all(s.as_bytes())?;
                         f2.sync_all()?;
                     }
                 };
+                Ok(())
+            },
+            InternalsCommand::Reflink { src, dst, yes } => {
+                let confirm = yes.clone().unwrap_or(false);
+                let src = std::fs::OpenOptions::new().read(true).write(false).open(&src)?;
+                let dst = if dst.try_exists()? {
+                    if !confirm {
+                        eprintln!("dst already exists, pass '-y' to overwrite");
+                        return Ok(());
+                    }
+                    std::fs::OpenOptions::new().read(true).write(true).truncate(true).create(true).open(&dst)?
+                } else {
+                    std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&dst)?
+                };
+                crate::internals::fs::native_wrappers::reflink(&src,&dst)?;
                 Ok(())
             },
             /*todo*/
