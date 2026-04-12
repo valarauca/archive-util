@@ -108,21 +108,143 @@ mod tests {
     }
 
     #[test]
-    fn test_checksum_data_round_trip() {
+    fn test_checksum_data_round_trip_seahash() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        let original = ChecksumData::SeaHash([0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]);
+        let pk = upsert_checksum(&tx, &original).unwrap();
+
+        let retrieved = tx.query_row(
+            "SELECT data, kind FROM checksum_data WHERE id = ?1",
+            (pk,),
+            |row| -> rusqlite::Result<ChecksumData> {
+                let name = row.get::<_,ChecksumName>(1)?;
+                name.make_data(0, row)
+            }
+        ).unwrap();
+
+        assert_eq!(retrieved, original);
+    }
+
+    #[test]
+    fn test_checksum_data_round_trip_xxhash64() {
         let conn = setup_db();
         let tx = conn.unchecked_transaction().unwrap();
 
         let original = ChecksumData::XXHash64([0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0]);
         let pk = upsert_checksum(&tx, &original).unwrap();
 
-        let retrieved: (Vec<u8>, i64) = tx.query_row(
+        let retrieved = tx.query_row(
             "SELECT data, kind FROM checksum_data WHERE id = ?1",
             (pk,),
-            |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?)),
+            |row| -> rusqlite::Result<ChecksumData> {
+                let name = row.get::<_,ChecksumName>(1)?;
+                name.make_data(0, row)
+            }
         ).unwrap();
 
-        assert_eq!(retrieved.1, 1);
-        assert_eq!(retrieved.0, vec![0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0]);
+        assert_eq!(retrieved, original);
+    }
+
+    #[test]
+    fn test_checksum_data_round_trip_xxhash128() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        let original = ChecksumData::XXHash128([0xaa; 16]);
+        let pk = upsert_checksum(&tx, &original).unwrap();
+
+        let retrieved = tx.query_row(
+            "SELECT data, kind FROM checksum_data WHERE id = ?1",
+            (pk,),
+            |row| -> rusqlite::Result<ChecksumData> {
+                let name = row.get::<_,ChecksumName>(1)?;
+                name.make_data(0, row)
+            }
+        ).unwrap();
+
+        assert_eq!(retrieved, original);
+    }
+
+    #[test]
+    fn test_checksum_data_round_trip_xxhash64v3() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        let original = ChecksumData::XXHash64v3([0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99, 0x88]);
+        let pk = upsert_checksum(&tx, &original).unwrap();
+
+        let retrieved = tx.query_row(
+            "SELECT data, kind FROM checksum_data WHERE id = ?1",
+            (pk,),
+            |row| -> rusqlite::Result<ChecksumData> {
+                let name = row.get::<_,ChecksumName>(1)?;
+                name.make_data(0, row)
+            }
+        ).unwrap();
+
+        assert_eq!(retrieved, original);
+    }
+
+    #[test]
+    fn test_checksum_data_round_trip_blake3() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        let original = ChecksumData::Blake3([0x42; 32]);
+        let pk = upsert_checksum(&tx, &original).unwrap();
+
+        let retrieved = tx.query_row(
+            "SELECT data, kind FROM checksum_data WHERE id = ?1",
+            (pk,),
+            |row| -> rusqlite::Result<ChecksumData> {
+                let name = row.get::<_,ChecksumName>(1)?;
+                name.make_data(0, row)
+            }
+        ).unwrap();
+
+        assert_eq!(retrieved, original);
+    }
+
+    #[test]
+    fn test_checksum_data_round_trip_sha256() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        let original = ChecksumData::Sha256([0x5a; 32]);
+        let pk = upsert_checksum(&tx, &original).unwrap();
+
+        let retrieved = tx.query_row(
+            "SELECT data, kind FROM checksum_data WHERE id = ?1",
+            (pk,),
+            |row| -> rusqlite::Result<ChecksumData> {
+                let name = row.get::<_,ChecksumName>(1)?;
+                name.make_data(0, row)
+            }
+        ).unwrap();
+
+        assert_eq!(retrieved, original);
+    }
+
+    #[test]
+    fn test_checksum_data_round_trip_sha512() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+
+        let original = ChecksumData::Sha512([0x7b; 64]);
+        let pk = upsert_checksum(&tx, &original).unwrap();
+
+        let retrieved = tx.query_row(
+            "SELECT data, kind FROM checksum_data WHERE id = ?1",
+            (pk,),
+            |row| -> rusqlite::Result<ChecksumData> {
+                let name = row.get::<_,ChecksumName>(1)?;
+                name.make_data(0, row)
+            }
+        ).unwrap();
+
+        assert_eq!(retrieved, original);
     }
 
     #[test]
