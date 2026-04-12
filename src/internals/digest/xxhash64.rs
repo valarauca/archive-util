@@ -28,7 +28,7 @@ impl ChecksumHasher for XXHash64Wrapper {
     fn finalize_and_reset(&mut self) -> SmallVec<[ChecksumData;1]> {
         let mut data = SmallVec::new();
         let x = self.0.finish();
-        let bytes = x.to_ne_bytes();
+        let bytes = x.to_be_bytes();
         data.push(ChecksumData::XXHash64(bytes));
         self.0 = TwoXHasher::with_seed(XXHASH64_FIXED_SEED);
         data

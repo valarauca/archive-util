@@ -1,7 +1,16 @@
 
+mod seahash;
+use self::seahash::new_seahasher;
 mod xxhash64;
 use self::xxhash64::new_xxhash64;
-
+mod xxhash128;
+use self::xxhash128::new_xxhash128;
+mod xxhash64v3;
+use self::xxhash64v3::new_xxhash64v3;
+mod sha256;
+use self::sha256::new_sha256;
+mod sha512;
+use self::sha512::new_sha512;
 mod blake3;
 use self::blake3::new_blake3;
 
@@ -12,8 +21,13 @@ use self::factory::{MultiHasher,NoHasher};
 
 fn checksum_factory_single(name: ChecksumName) -> Box<dyn ChecksumHasher> {
     match name {
+        ChecksumName::SeaHash => Box::new(new_seahasher()),
         ChecksumName::XXHash64 => Box::new(new_xxhash64()),
+        ChecksumName::XXHash64v3 => Box::new(new_xxhash64v3()),
+        ChecksumName::XXHash128 => Box::new(new_xxhash128()),
         ChecksumName::Blake3 => Box::new(new_blake3()),
+        ChecksumName::Sha256 => Box::new(new_sha256()),
+        ChecksumName::Sha512 => Box::new(new_sha512()),
     }
 }
 

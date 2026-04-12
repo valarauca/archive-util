@@ -6,6 +6,8 @@ use std::{
     pin::{Pin},
     task::{Poll,Context},
     sync::{Arc},
+    os::unix::fs::{MetadataExt},
+    collections::{HashSet,BTreeSet},
 };
 
 use futures_util::{
@@ -47,7 +49,7 @@ struct PermittedDirReader {
     depth: usize,
 }
 impl PermittedDirReader {
-    pub async fn new(depth: usize,path: PathBuf,limits: Arc<Semaphore>) -> io::Result<Self> {
+    async fn new(depth: usize,path: PathBuf,limits: Arc<Semaphore>) -> io::Result<Self> {
         let permit = limits.acquire_owned().await.unwrap();
         let read_dir = tokio::fs::read_dir(path).await?;
         let interior = make_stream(ReadDirStream::new(read_dir));
@@ -162,21 +164,139 @@ where
     }
 }
 
-/*
-pub fn walk_fs(
-    concurrent_readers: Arc<Semaphore>,
-    start: PathBuf,
-    same_fs: Option<u64>,
-    skip_access_error: bool,
-    max_depth: Option<usize>,
-) -> Pin<Box<dyn Stream<Item = io::Result<(String, Metadata)>> + Send + 'static>> {
-    let max_depth = max_depth.unwrap_or(usize::MAX);
-    Box::pin(ReadStream::new(
-        concurrent_readers,
-        start,
-        same_fs,
-        skip_access_error,
-        max_depth,
-    ))
+pub struct ReturnItem {
+    pub follow_symlink: bool,
+    pub same_fs: Option<u64>,
+    pub skip_hidden: bool,
+    pub max_depth: Option<usize>,
+    pub skip_ext: HashSet<String>,
 }
-*/
+impl ReturnItem {
+    pub fn make_return_filter(self) -> Box<dyn Fn(&Metadata, &Path, usize) -> bool + Send + Sync + 'static> {
+        Box::new(move |metadata: &Metadata, path: &Path, depth: usize| -> bool {
+            if metadata.is_symlink() && !self.follow_symlink {
+                return false;
+            }
+            if let Some(fs) = &self.same_fs {
+                if metadata.dev() != *fs {
+                    return false;
+                }
+            }
+            if self.skip_hidden && is_hidden(path) {
+                return false;
+            }
+            if let Some(max_depth) = &self.max_depth {
+                if depth > *max_depth {
+                    return false;
+                }
+            }
+            if !self.skip_ext.is_empty() {
+                if let Some(output) = get_extension(path) {
+                    if self.skip_ext.contains(output) {
+                        return false;
+                    }
+                }
+            }
+            
+            return true;
+        })
+    }
+}
+
+pub struct IgnoreErrors {
+    err: BTreeSet<i32>,
+}
+impl IgnoreErrors {
+
+    pub fn ignore_errors<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item=i32>,
+    {
+        Self { err: iter.into_iter().collect() }
+    }
+
+    pub fn make_error_filter(self) -> Box<dyn Fn(&io::Error) -> bool + Send + Sync + 'static> {
+        Box::new(move |err: &io::Error| -> bool {
+            if let Some(e) = err.raw_os_error() {
+                if self.err.contains(&e) {
+                    return true;
+                }
+            }
+            false
+        })
+    }
+}
+
+
+/// Can we descend into this item?
+pub struct Descend {
+    pub follow_symlinks: bool,
+    pub same_fs: Option<u64>,
+    pub skip_hidden: bool,
+    pub max_depth: Option<usize>,
+}
+impl Descend {
+    pub fn make_descend(self) -> Box<dyn Fn(&Metadata, &Path, usize) -> bool + Send + Sync + 'static> {
+        Box::new(move |metadata: &Metadata, path: &Path, depth: usize| -> bool {
+            /*
+             * Small note on style choice
+             * returning `false`
+             * on a failed condition is easier to read
+             * then writing a big ugly and statement
+             *
+             */
+
+            if !metadata.is_dir() {
+                // we can't read directories
+                // so no reason to return it
+                return false;
+            }
+
+            if metadata.is_symlink() && !self.follow_symlinks {
+                return false;
+            }
+
+            if let Some(fs) = &self.same_fs {
+                if metadata.dev() != *fs {
+                    return false;
+                }
+            }
+
+            if self.skip_hidden && is_hidden(path) {
+                return false;
+            }
+
+            if let Some(max_depth) = &self.max_depth {
+                if depth > *max_depth {
+                    return false;
+                }
+            }
+
+            true
+        })
+    }
+}
+
+fn is_hidden(p: &Path) -> bool {
+    p.file_name()
+        .and_then(|p| p.to_str())
+        .map(|p| p.starts_with('.'))
+        .unwrap_or(false)
+}
+
+fn get_extension(p: &Path) -> Option<&str> {
+    p.extension().and_then(|p| p.to_str())
+}
+
+pub fn walk_fs(
+    current_readers: Arc<Semaphore>,
+    start: PathBuf,
+    return_filter: ReturnItem,
+    crawl_filter: Descend,
+    errors: IgnoreErrors,
+) -> Pin<Box<dyn Stream<Item = io::Result<(String, Metadata)>> + Send + 'static>> {
+    let descend_item = crawl_filter.make_descend();
+    let return_item = return_filter.make_return_filter();
+    let err = errors.make_error_filter();
+    Box::pin(ReadStream::new(current_readers, start, descend_item, return_item, err))
+}

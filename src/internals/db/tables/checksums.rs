@@ -31,28 +31,6 @@ impl ToSql for HashDataStatus {
     }
 }
 
-impl ToSql for ChecksumName {
-    fn to_sql(&self) -> Result<ToSqlOutput<'_>, rusqlite::Error> {
-        Ok(ToSqlOutput::from(*self as i64))
-    }
-}
-impl std::convert::TryFrom<&rusqlite::Row<'_>> for ChecksumData {
-    type Error = rusqlite::Error;
-    fn try_from(r: &rusqlite::Row<'_>) -> Result<Self,Self::Error> {
-        match r.get::<_,i64>("checksum_kind")? {
-            1 => {
-                Ok(ChecksumData::XXHash64(r.get::<_,[u8;8]>("checksum_data")?))
-            }
-            2 => {
-                Ok(ChecksumData::Blake3(r.get::<_,[u8;32]>("checksum_data")?))
-            }
-            y => {
-                Err(rusqlite::Error::FromSqlConversionFailure(0,rusqlite::types::Type::Integer, format!("checksum_kind = {} is nonsense", y).into()))
-            }
-        }
-    }
-}
-
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
 pub struct ChecksumPK(i64);
 impl FromSql for ChecksumPK {

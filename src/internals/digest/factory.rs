@@ -1,12 +1,58 @@
 
 use smallvec::{SmallVec};
+use rusqlite::types::{ToSqlOutput, FromSql, FromSqlError, ValueRef, ToSql};
 
 /// Internal representation of checksum name
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
 #[repr(i64)]
 pub enum ChecksumName {
-    XXHash64 = 1,
-    Blake3 = 2,
+    SeaHash = 1,
+    XXHash64 = 2,
+    XXHash128 = 3,
+    XXHash64v3 = 4,
+    Blake3 = 5,
+    Sha256 = 6,
+    Sha512 = 7,
+}
+impl ChecksumName {
+    pub fn make_data(&self, idx: usize, row: &rusqlite::Row<'_>) -> rusqlite::Result<ChecksumData> {
+        match self {
+            Self::SeaHash => row.get::<usize,[u8;8]>(idx).map(|x| ChecksumData::SeaHash(x)),
+            Self::XXHash64 => row.get::<usize,[u8;8]>(idx).map(|x| ChecksumData::XXHash64(x)),
+            Self::XXHash64v3 => row.get::<usize,[u8;8]>(idx).map(|x| ChecksumData::XXHash64v3(x)),
+            Self::XXHash128 => row.get::<usize,[u8;16]>(idx).map(|x| ChecksumData::XXHash128(x)),
+            Self::Blake3 => row.get::<usize,[u8;32]>(idx).map(|x| ChecksumData::Blake3(x)),
+            Self::Sha256 => row.get::<usize,[u8;32]>(idx).map(|x| ChecksumData::Sha256(x)),
+            Self::Sha512 => row.get::<usize,[u8;64]>(idx).map(|x| ChecksumData::Sha512(x)),
+        }
+    }
+}
+impl FromSql for ChecksumName {
+    fn column_result(value: ValueRef<'_>) -> Result<Self, FromSqlError> {
+        let x: i64 = value.as_i64()?;
+        ChecksumName::try_from(x)
+            .map_err(|_| FromSqlError::OutOfRange(x))
+    }
+}
+impl ToSql for ChecksumName {
+    fn to_sql(&self) -> Result<ToSqlOutput<'_>, rusqlite::Error> {
+        Ok(ToSqlOutput::from(*self as i64))
+    }
+}
+impl std::convert::TryFrom<i64> for ChecksumName {
+    type Error=();
+    fn try_from(x: i64) -> Result<Self,Self::Error> {
+        match x {
+            1 => Ok(Self::SeaHash),
+            2 => Ok(Self::XXHash64),
+            3 => Ok(Self::XXHash128),
+            4 => Ok(Self::XXHash64v3),
+            5 => Ok(Self::Blake3),
+            6 => Ok(Self::Sha256),
+            7 => Ok(Self::Sha512),
+            _ => Err(())
+        }
+    }
 }
 
 /// Returns an identifier for a checksum
@@ -17,25 +63,61 @@ pub trait ChecksumID {
 /// Contains finalized checksum Data
 #[derive(Clone,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
 pub enum ChecksumData {
+    SeaHash([u8;8]),
     XXHash64([u8;8]),
+    XXHash64v3([u8;8]),
+    XXHash128([u8;16]),
     Blake3([u8;32]),
+    Sha256([u8;32]),
+    Sha512([u8;64]),
 }
 impl AsRef<[u8]> for ChecksumData {
     fn as_ref(&self) -> &[u8] {
         match self {
-            Self::XXHash64(x) => x.as_ref(),
-            Self::Blake3(x) => x.as_ref(),
+            Self::SeaHash(x) |
+            Self::XXHash64(x) |
+            Self::XXHash64v3(x) => x.as_ref(),
+            Self::XXHash128(x) => x.as_ref(),
+            Self::Blake3(x) |
+            Self::Sha256(x) => x.as_ref(),
+            Self::Sha512(x) => x.as_ref(),
         }
     }
 }
+
+pub type ChecksumNameSlice = &'static [ChecksumName];
+
 impl ChecksumID for ChecksumData {
     fn get_checksum_id(&self) -> &[ChecksumName] {
         match self {
-            Self::XXHash64(_) => &[ChecksumName::XXHash64]as &'static [ChecksumName],
-            Self::Blake3(_) => &[ChecksumName::Blake3] as &'static [ChecksumName],
+            Self::SeaHash(_) => &[ChecksumName::SeaHash] as ChecksumNameSlice,
+            Self::XXHash64(_) => &[ChecksumName::XXHash64] as ChecksumNameSlice,
+            Self::XXHash64v3(_) => &[ChecksumName::XXHash64v3] as ChecksumNameSlice,
+            Self::XXHash128(_) => &[ChecksumName::XXHash128] as ChecksumNameSlice,
+            Self::Blake3(_) => &[ChecksumName::Blake3] as ChecksumNameSlice,
+            Self::Sha256(_) => &[ChecksumName::Sha256] as ChecksumNameSlice,
+            Self::Sha512(_) => &[ChecksumName::Sha512] as ChecksumNameSlice,
         }
     }
 }
+
+/*
+impl std::convert::TryFrom<(i64,&[u8])> for (ChecksumName,ChecksumData) {
+    type Error = ();
+    fn try_from((id,bytes): (i64,&[u8])) -> Result<Self,Self::Error> {
+        let x = ChecksumName::try_from(id)?;
+        match x {
+            ChecksumName::XXHash64 => {
+            }
+            ChecksumName::Blake3 => {
+                let x: [u8;32] = bytes.try_into().map_err(|_| ())?;
+                Ok(
+            }
+        }
+    }
+}
+*/
+
 
 /// The actual checksum process
 pub trait ChecksumHasher: ChecksumID {

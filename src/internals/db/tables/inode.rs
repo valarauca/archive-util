@@ -200,7 +200,10 @@ WHERE f.dev = ?1
   AND c.kind = ?3
   AND i.hash_data_dirty = 0"#,
         (fid.dev(), fid.ino(), name as i64),
-        |row| ChecksumData::try_from(row)
+        |row| -> rusqlite::Result<ChecksumData> {
+            let name = row.get::<_,ChecksumName>(1)?;
+            name.make_data(0, row)
+        }
     ).optional()
 }
 

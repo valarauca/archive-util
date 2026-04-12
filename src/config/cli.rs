@@ -2,7 +2,7 @@ use std::{
     path::{PathBuf},
 };
 
-use clap::{Parser,Subcommand};
+use clap::{Parser,Subcommand,ValueEnum};
 
 
 #[derive(Parser,Debug,Clone)]
@@ -20,6 +20,26 @@ pub struct Cli {
 	pub logs: Option<PathBuf>,
 }
 
+#[derive(Debug,Clone,Copy,ValueEnum)]
+pub enum StrongHash {
+    #[value(alias("blake3"))]
+    Blake3,
+    #[value(alias("sha-256"))]
+    Sha256,
+    #[value(alias("sha-512"))]
+    Sha512,
+}
+
+#[derive(Debug,Clone,Copy,ValueEnum)]
+pub enum WeakHash {
+    #[value(alias("xxhash64"))]
+    XXHash64,
+    #[value(alias("xxhash128"))]
+    XXHash128,
+    #[value(alias("xxhash64v3"))]
+    XXHashv364,
+}
+
 #[derive(Subcommand,Debug,Clone)]
 pub enum Command {
     /// Low-level filesystem and IO operations
@@ -32,7 +52,20 @@ pub enum Command {
     /// Run a backup
     Backup,
     /// Build or update the index
-    Index,
+    Index {
+        #[arg(long="skip-hidden", help="skip hidden files")]
+        skip_hidden: Option<bool>,
+        #[arg(long="skip-hidden-dirs", help="skip hidden-directories")]
+        skip_hidden_dirs: Option<bool>,
+        #[arg(long="same-fs",help="do not cross filesystem boundaries")]
+        same_fs: Option<bool>,
+        #[arg(long="no-follow-symlinks",help="do not follow symlinks")]
+        no_follow_symlinks: Option<bool>,
+        #[arg(long="strong-hash", help="strong hashing algorithm", default_value="blake-3")]
+        strong_hash: Option<StrongHash>,
+        #[arg(long="weak-hash", help="weak hashing algorithm", default_value="xxhash128")]
+        weak_hash: Option<WeakHash>,
+    }
 }
 impl Command {
     pub fn get_internal(&self) -> Option<&InternalsCommand> {
@@ -47,6 +80,17 @@ impl Command {
 pub enum InternalsCommand {
     Fiemap {
         path: PathBuf,
+    },
+    Search {
+        path: PathBuf,
+        #[arg(long="skip-hidden", help="skip hidden files")]
+        skip_hidden: Option<bool>,
+        #[arg(long="skip-hidden-dirs", help="skip hidden-directories")]
+        skip_hidden_dirs: Option<bool>,
+        #[arg(long="same-fs",help="do not cross filesystem boundaries")]
+        same_fs: Option<bool>,
+        #[arg(long="no-follow-symlinks",help="do not follow symlinks")]
+        no_follow_symlinks: Option<bool>,
     },
     Reflink {
         src: PathBuf,
