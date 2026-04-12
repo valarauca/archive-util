@@ -15,7 +15,7 @@ mod blake3;
 use self::blake3::new_blake3;
 
 pub mod factory;
-pub use self::factory::{ChecksumName,ChecksumID,ChecksumData,ChecksumHasher};
+pub use self::factory::{ChecksumName,ChecksumID,ChecksumData,ChecksumHasher,ChecksumPower};
 use self::factory::{MultiHasher,NoHasher};
 
 

@@ -4,6 +4,7 @@ use std::{
 };
 
 use clap::{Parser,Subcommand,ValueEnum};
+use super::regex_helper::{RegexFilter};
 
 
 #[derive(Parser,Debug,Clone)]
@@ -52,8 +53,10 @@ pub enum Command {
     Daemon,
     /// Run a backup
     Backup,
-    /// Build or update the index
+    #[command(about = "indexes part of a file system")]
     Index {
+        #[arg(long="progress", help="display progress bar")]
+        progress: Option<bool>,
         #[arg(long="skip-hidden", help="skip hidden files")]
         skip_hidden: Option<bool>,
         #[arg(long="skip-hidden-dirs", help="skip hidden-directories")]
@@ -62,10 +65,20 @@ pub enum Command {
         same_fs: Option<bool>,
         #[arg(long="no-follow-symlinks",help="do not follow symlinks")]
         no_follow_symlinks: Option<bool>,
+        #[arg(long="no-hashing", help = "only collect information about inodes, do not hash")]
+        no_hashing: Option<bool>,
+        #[arg(long="no-strong-hashing", help = "only collect information about inodes, do not hash")]
+        no_strong_hashing: Option<bool>,
+        #[arg(long="no-weak-hashing", help = "only collect information about inodes, do not hash")]
+        no_weak_hashing: Option<bool>,
+        #[arg(long="no-extent-hashing", help = "only collect information about extents, do not hash them")]
+        no_extent_hashing: Option<bool>,
         #[arg(long="strong-hash", help="strong hashing algorithm", default_value="blake-3")]
-        strong_hash: Option<StrongHash>,
+        strong_hash: Option<Vec<StrongHash>>,
         #[arg(long="weak-hash", help="weak hashing algorithm", default_value="xxhash128")]
-        weak_hash: Option<WeakHash>,
+        weak_hash: Option<Vec<WeakHash>>,
+        #[arg(long="skip-dir", help="do not descend into specific directories")]
+        skip_dir: Option<Vec<RegexFilter>>,
     }
 }
 impl Command {

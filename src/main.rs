@@ -3,6 +3,8 @@ pub mod internals;
 mod config;
 use self::config::{load,InternalsCommand,Command};
 
+pub mod operations;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // load CLI & configuration

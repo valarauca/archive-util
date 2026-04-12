@@ -11,6 +11,7 @@ use self::config_format::{get_config};
 pub mod env;
 pub use self::env::{Xdg};
 pub mod utils;
+pub mod regex_helper;
 
 #[allow(unused_imports)]
 pub use self::config_format::{Limits,Daemon,Config};

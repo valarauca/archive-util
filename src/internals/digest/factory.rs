@@ -2,6 +2,11 @@
 use smallvec::{SmallVec};
 use rusqlite::types::{ToSqlOutput, FromSql, FromSqlError, ValueRef, ToSql};
 
+pub trait ChecksumPower {
+    fn is_weak(&self) -> bool;
+    fn is_strong(&self) -> bool;
+}
+
 /// Internal representation of checksum name
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
 #[repr(i64)]
@@ -25,6 +30,15 @@ impl ChecksumName {
             Self::Sha256 => row.get::<usize,[u8;32]>(idx).map(|x| ChecksumData::Sha256(x)),
             Self::Sha512 => row.get::<usize,[u8;64]>(idx).map(|x| ChecksumData::Sha512(x)),
         }
+    }
+}
+impl ChecksumPower for ChecksumName {
+    fn is_strong(&self) -> bool {
+        matches!(self, Self::Blake3|Self::Sha256|Self::Sha512)
+    }
+
+    fn is_weak(&self) -> bool {
+        matches!(self, Self::SeaHash|Self::XXHash64|Self::XXHash64v3|Self::XXHash128)
     }
 }
 impl FromSql for ChecksumName {
@@ -82,6 +96,15 @@ impl AsRef<[u8]> for ChecksumData {
             Self::Sha256(x) => x.as_ref(),
             Self::Sha512(x) => x.as_ref(),
         }
+    }
+}
+impl ChecksumPower for ChecksumData {
+    fn is_strong(&self) -> bool {
+        matches!(self, Self::Blake3(_)|Self::Sha256(_)|Self::Sha512(_))
+    }
+
+    fn is_weak(&self) -> bool {
+        matches!(self, Self::SeaHash(_)|Self::XXHash64(_)|Self::XXHash64v3(_)|Self::XXHash128(_))
     }
 }
 

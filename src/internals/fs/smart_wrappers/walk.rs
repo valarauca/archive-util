@@ -19,16 +19,22 @@ use tokio::{
     sync::{Semaphore,OwnedSemaphorePermit},
 };
 use tokio_stream::wrappers::{ReadDirStream};
+use indicatif::{ProgressBar};
+
+use crate::config::regex_helper::{RegexFilter};
+use crate::internals::time::{TimeStamp,now};
+use super::system_info::{SystemInfo};
 
 fn make_stream<S>(
     stream: S,
-) -> impl Stream<Item=io::Result<(String,Metadata)>> + Send + 'static
+) -> impl Stream<Item=io::Result<(String,Metadata,TimeStamp)>> + Send + 'static
 where
     S: Stream<Item=io::Result<tokio::fs::DirEntry>> + Send + 'static,
 {
     stream
         .and_then(|ent: DirEntry| async move { Ok((ent.metadata().await?, ent)) })
-        .filter_map(move |arg: io::Result<(Metadata,DirEntry)>| -> Ready<Option<io::Result<(String,Metadata)>>> {
+        .filter_map(move |arg: io::Result<(Metadata,DirEntry)>| -> Ready<Option<io::Result<(String,Metadata,TimeStamp)>>> {
+            let now = now();
             let (metadata, entry): (Metadata,DirEntry) = match arg {
                 Ok(x) => x,
                 Err(e) => return ready(Some(Err(e))),
@@ -37,7 +43,7 @@ where
                 Ok(path) => path,
                 Err(_) => return ready(None),
             };
-            ready(Some(Ok((path, metadata))))
+            ready(Some(Ok((path, metadata, now))))
         })
 }
 
@@ -45,44 +51,56 @@ where
 
 struct PermittedDirReader {
     _permit: OwnedSemaphorePermit,
-    interior: Pin<Box<dyn Stream<Item = io::Result<(String, Metadata)>> + Send>>,
+    interior: Pin<Box<dyn Stream<Item = io::Result<(String, Metadata,TimeStamp)>> + Send>>,
     depth: usize,
+    progress: Option<ProgressBar>,
 }
 impl PermittedDirReader {
-    async fn new(depth: usize,path: PathBuf,limits: Arc<Semaphore>) -> io::Result<Self> {
-        let permit = limits.acquire_owned().await.unwrap();
+    async fn new(depth: usize,path: PathBuf,limits: SystemInfo,progress: Option<ProgressBar>) -> io::Result<Self> {
+        if let Some(pb) = &progress {
+            pb.inc_length(1);
+        }
+        let permit = limits.acquire_fd_permit(1).await;
         let read_dir = tokio::fs::read_dir(path).await?;
         let interior = make_stream(ReadDirStream::new(read_dir));
         Ok(Self {
             _permit: permit,
             interior: Box::pin(interior),
             depth,
+            progress: progress,
         })
     }
 }
-
+impl Drop for PermittedDirReader {
+    fn drop(&mut self) {
+        if let Some(pb) = &self.progress {
+            pb.inc(1);
+        }
+    }
+}
 impl Stream for PermittedDirReader {
-    type Item = io::Result<(usize, String, Metadata)>;
+    type Item = io::Result<(usize, String, Metadata,TimeStamp)>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
         this.interior
             .as_mut()
             .poll_next(cx)
-            .map(|opt| opt.map(|res| res.map(|(path, meta)| (this.depth, path, meta))))
+            .map(|opt| opt.map(|res| res.map(|(path, meta, ts)| (this.depth, path, meta, ts))))
     }
 }
 
 
-type BoxedDirStream = Pin<Box<dyn Stream<Item = io::Result<(usize, String, Metadata)>> + Send + 'static>>;
+type BoxedDirStream = Pin<Box<dyn Stream<Item = io::Result<(usize, String, Metadata, TimeStamp)>> + Send + 'static>>;
 
 fn make_reader_stream(
     depth: usize,
     path: PathBuf,
-    permits: Arc<Semaphore>,
+    permits: SystemInfo,
+    pb: Option<ProgressBar>,
 ) -> BoxedDirStream {
     Box::pin(
-        once(PermittedDirReader::new(depth,path,permits))
+        once(PermittedDirReader::new(depth,path,permits,pb))
         .flat_map(|result: io::Result<PermittedDirReader> | match result {
             Ok(reader) => reader.left_stream(),
             Err(e) => once(ready(Err(e))).right_stream(),
@@ -98,11 +116,12 @@ where
     R: Fn(&Metadata,&Path,usize) -> bool + Unpin + Send + Sync + 'static,
     E: Fn(&io::Error) -> bool + Unpin + Send + Sync + 'static,
 {
-    permits: Arc<Semaphore>,
+    permits: SystemInfo,
     current: SelectAll<BoxedDirStream>,
     should_descend: D,
     should_return: R,
     skip_err: E,
+    pb: Option<ProgressBar>,
 }
 
 impl<D,R,E> ReadStream<D,R,E>
@@ -111,15 +130,16 @@ where
     R: Fn(&Metadata,&Path,usize) -> bool + Unpin + Send + Sync + 'static,
     E: Fn(&io::Error) -> bool + Unpin + Send + Sync + 'static,
 {
-    fn new(permits: Arc<Semaphore>,start: PathBuf,should_descend: D,should_return: R, skip_err: E) -> Self {
+    fn new(permits: SystemInfo,start: PathBuf,should_descend: D,should_return: R, skip_err: E, pb: Option<ProgressBar>) -> Self {
         let mut current = SelectAll::new();
-        current.push(make_reader_stream(0,start,permits.clone()));
+        current.push(make_reader_stream(0,start,permits.clone(), pb.clone()));
         Self {
             permits,
             current,
             should_descend,
             should_return,
             skip_err,
+            pb,
         }
     }
 }
@@ -129,7 +149,7 @@ where
     R: Fn(&Metadata,&Path,usize) -> bool + Unpin + Send + Sync + 'static,
     E: Fn(&io::Error) -> bool + Unpin + Send + Sync + 'static,
 {
-    type Item = io::Result<(String, Metadata)>;
+    type Item = io::Result<(String, Metadata,TimeStamp)>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
@@ -142,7 +162,7 @@ where
                 None => return Poll::Ready(None),
                 Some(res) => res,
             };
-            let (depth, path, metadata) = match res {
+            let (depth, path, metadata, ts) = match res {
                 Err(e) => {
                     if (this.skip_err)(&e) {
                         continue;
@@ -154,10 +174,10 @@ where
 
             let p = Path::new(&path);
             if (this.should_descend)(&metadata, p, depth) {
-                this.current.push(make_reader_stream(depth + 1, p.to_path_buf(), this.permits.clone()));
+                this.current.push(make_reader_stream(depth + 1, p.to_path_buf(), this.permits.clone(), this.pb.clone()));
             }
             if (this.should_return)(&metadata, p, depth) {
-                return Poll::Ready(Some(Ok((path, metadata))));
+                return Poll::Ready(Some(Ok((path, metadata, ts))));
             }
             continue;
         }
@@ -169,7 +189,7 @@ pub struct ReturnItem {
     pub same_fs: Option<u64>,
     pub skip_hidden: bool,
     pub max_depth: Option<usize>,
-    pub skip_ext: HashSet<String>,
+    pub skip_file: Option<Vec<RegexFilter>>,
 }
 impl ReturnItem {
     pub fn make_return_filter(self) -> Box<dyn Fn(&Metadata, &Path, usize) -> bool + Send + Sync + 'static> {
@@ -190,11 +210,9 @@ impl ReturnItem {
                     return false;
                 }
             }
-            if !self.skip_ext.is_empty() {
-                if let Some(output) = get_extension(path) {
-                    if self.skip_ext.contains(output) {
-                        return false;
-                    }
+            if let Some(skip_file) = &self.skip_file {
+                if skip_file.iter().any(|f| f.is_match(path)) {
+                    return false;
                 }
             }
             
@@ -234,6 +252,7 @@ pub struct Descend {
     pub same_fs: Option<u64>,
     pub skip_hidden: bool,
     pub max_depth: Option<usize>,
+    pub skip_dir: Option<Vec<RegexFilter>>,
 }
 impl Descend {
     pub fn make_descend(self) -> Box<dyn Fn(&Metadata, &Path, usize) -> bool + Send + Sync + 'static> {
@@ -272,6 +291,12 @@ impl Descend {
                 }
             }
 
+            if let Some(skip_dir) = &self.skip_dir {
+                if skip_dir.iter().any(|f| f.is_match(path)) {
+                    return false;
+                }
+            }
+
             true
         })
     }
@@ -284,19 +309,16 @@ fn is_hidden(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn get_extension(p: &Path) -> Option<&str> {
-    p.extension().and_then(|p| p.to_str())
-}
-
 pub fn walk_fs(
-    current_readers: Arc<Semaphore>,
+    current_readers: SystemInfo,
     start: PathBuf,
     return_filter: ReturnItem,
     crawl_filter: Descend,
     errors: IgnoreErrors,
-) -> Pin<Box<dyn Stream<Item = io::Result<(String, Metadata)>> + Send + 'static>> {
+    pb: Option<ProgressBar>,
+) -> Pin<Box<dyn Stream<Item = io::Result<(String, Metadata,TimeStamp)>> + Send + 'static>> {
     let descend_item = crawl_filter.make_descend();
     let return_item = return_filter.make_return_filter();
     let err = errors.make_error_filter();
-    Box::pin(ReadStream::new(current_readers, start, descend_item, return_item, err))
+    Box::pin(ReadStream::new(current_readers, start, descend_item, return_item, err, pb))
 }

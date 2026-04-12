@@ -19,7 +19,7 @@ use crate::internals::{
         inode::{lookup_inode_checksum,upsert_inode,set_inode_path,Fid,set_inode_checksum},
         fs::{fs_exists,insert_or_update_fs},
         path::{upsert_path},
-        checksums::{upsert_checksum},
+        checksums::{upsert_checksum,HashDataStatus},
     },
 };
 
@@ -46,21 +46,22 @@ impl SQLiteDB {
     }
 
     /// Provides a means to concurrently update a file systems descriptor
-    pub async fn update_node_during_fs_walk<M>(&self, stat: M, path: String, now: TimeStamp) -> anyhow::Result<()>
+    pub async fn update_node_during_fs_walk<M>(&self, stat: M, path: String, now: TimeStamp) -> anyhow::Result<Option<(Fid,HashDataStatus)>>
     where
         M: MetadataExt + Sized + Send + 'static,
     {
-        self.access_concurrent(move |conn| -> anyhow::Result<()> {
+        self.access_concurrent(move |conn| -> anyhow::Result<Option<(Fid,HashDataStatus)>> {
             let tx = conn.transaction()?;
             if fs_exists(&tx, &stat)?.not() {
                 let statfs = get_fs_info_path(&path, &stat)?;
                 insert_or_update_fs(&tx, &statfs)?;
             }
-            let (fid, _) = upsert_inode(&tx, &stat, now)?;
+            let is_file = (stat.mode() & libc::S_IFREG) != 0;
+            let (fid, state) = upsert_inode(&tx, &stat, now)?;
             let ppk = upsert_path(&tx, &path)?;
             set_inode_path(&tx, ppk, fid)?;
             tx.commit()?;
-            Ok(())
+            Ok(is_file.then(|| (fid,state)))
         }).await
     }
 
@@ -170,7 +171,7 @@ mod tests {
         let meta = mock_file(1, 1024);
         let now = now();
 
-        db.update_node_during_fs_walk(meta, "/test/file.txt".to_string(), now).await.unwrap();
+        let _ = db.update_node_during_fs_walk(meta, "/test/file.txt".to_string(), now).await.unwrap();
 
         let result = db.access_concurrent(|conn| -> anyhow::Result<(i64, i64, i64)> {
             let tx = conn.unchecked_transaction()?;

@@ -19,14 +19,23 @@ use crate::internals::{
     },
 };
 
-const MEM_REGION: usize = 256 * 1024;
 
+/*
 #[cfg(target_pointer_width = "64")]
 pub async fn file_digest(
     path: &Path,
     limits: &SystemInfo,
     db: &SqliteDB,
-) -> io::Result<FileHashes> {
+) -> io::Result<Option<FileHashes>> {
+    let stat = tokio::fs::symlink_metadata(path).await?;
+    if stat.is_symlink() || !stat.is_file() {
+        return Ok(None);
+    }
+
+    let _fd_permit = limits.acquire_fd_permit(1).await;
+
+
+
     todo!("factory integration needed")
     /*
 
@@ -41,7 +50,6 @@ pub async fn file_digest(
         Ok(None) => { }
     };
 
-    let fd_permit = limits.acquire_fd_permit(1).await;
     let mem_permit = limits.acquire_memory_permits(MEM_REGION).await.unwrap();
 
     let fd = OpenOptions::new().read(true).open(path).await?.into_std().await;
@@ -54,3 +62,4 @@ pub async fn file_digest(
     Ok(map)
     */
 }
+*/

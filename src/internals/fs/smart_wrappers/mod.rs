@@ -1,6 +1,6 @@
 
 
-mod system_info;
+pub mod system_info;
 pub mod copy_file;
 pub mod walk;
 //pub mod mmap;
