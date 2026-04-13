@@ -11,7 +11,7 @@ use crate::internals::{
     digest::{ChecksumData,ChecksumHasher,ChecksumName,GetChecksum},
     time::{TimeStamp},
     fs::native_wrappers::{
-        Extent,ExtentFlagsTrait,ExtentFlags,FileInfo,
+        Extent,ExtentFlagsTrait,ExtentFlags,
         FIEMAP_EXTENT_ENCODED,
         FIEMAP_EXTENT_DATA_ENCRYPTED,
         FIEMAP_EXTENT_MERGED,
@@ -26,6 +26,11 @@ use crate::internals::{
 /// Physical byte offset into where an extent starts.
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Debug,Hash)]
 pub struct ExtentStart(u64);
+impl From<&Extent> for ExtentStart {
+    fn from(e: &Extent) -> Self {
+        Self(e.physical_start as u64)
+    }
+}
 impl ToSql for ExtentStart {
 	fn to_sql(&self) -> Result<ToSqlOutput<'_>, rusqlite::Error> {
 		Ok(ToSqlOutput::from(self.0 as i64))
@@ -58,7 +63,7 @@ impl ExtentPK {
 }
 
 /// Check if an existent checksum exists for some data
-pub fn get_extent_checksum(tx: &Transaction, extent_pk: ExtentPK, kind: ChecksumName) -> rusqlite::Result<Option<ChecksumData>> {
+pub fn get_extent_checksum(tx: &Transaction, extent_pk: &ExtentPK, kind: ChecksumName) -> rusqlite::Result<Option<ChecksumData>> {
     tx.query_row(
 r#"SELECT c.data, c.kind
 FROM extent_hashes AS eh
@@ -1241,7 +1246,7 @@ mod tests {
 
         let extent_pk = upsert_extent_info(&tx, fid, &extent, &checksums).unwrap();
 
-        let result = get_extent_checksum(&tx, extent_pk, ChecksumName::XXHash64).unwrap();
+        let result = get_extent_checksum(&tx, &extent_pk, ChecksumName::XXHash64).unwrap();
         assert!(result.is_some());
         assert_eq!(result.unwrap(), expected_xxhash);
     }
@@ -1261,7 +1266,7 @@ mod tests {
 
         let extent_pk = upsert_extent_info(&tx, fid, &extent, &checksums).unwrap();
 
-        let result = get_extent_checksum(&tx, extent_pk, ChecksumName::XXHash64).unwrap();
+        let result = get_extent_checksum(&tx, &extent_pk, ChecksumName::XXHash64).unwrap();
         assert!(result.is_none());
     }
 
@@ -1272,7 +1277,7 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let extent_pk = ExtentPK::new(Dev(100), ExtentStart(99999));
-        let result = get_extent_checksum(&tx, extent_pk, ChecksumName::XXHash64).unwrap();
+        let result = get_extent_checksum(&tx, &extent_pk, ChecksumName::XXHash64).unwrap();
         assert!(result.is_none());
     }
 }

@@ -24,5 +24,5 @@ smallvec = { version = "1.15.1", features = ["union"] }
 tokio = { version = "1.51.0", features = ["sync", "fs", "signal", "rt", "rt-multi-thread", "time", "macros"] }
 tokio-stream = { version = "0.1.18", features = ["fs"] }
 toml = "1.1.2"
-tracing = "0.1.44"
+tracing = { version = "0.1.44", features = ["attributes"] }
 twox-hash = "2.1.2"

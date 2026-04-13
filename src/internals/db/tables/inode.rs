@@ -9,9 +9,7 @@ use crate::internals::{
 	time::{PackedTime,TimeStamp},
 	digest::{ChecksumData,ChecksumName},
     db::tables::{
-        fs::{Dev},
-        checksums::{ChecksumPK,HashDataStatus},
-        path::{PathPK},
+        Dev, ChecksumPK, HashDataStatus, upsert_checksum, PathPK,
     },
 };
 
@@ -168,6 +166,17 @@ r#"SELECT mtime FROM inode WHERE ino = ?1 AND dev = ?2"#,
             Ok(stored_mtime < mtime)
         }
     ).optional()
+}
+
+pub fn set_multiple_inode_checksum(tx: &Transaction, fid: Fid, checksums: &[ChecksumData]) -> rusqlite::Result<()> {
+    if checksums.is_empty() {
+        return Ok(());
+    }
+    for checksum in checksums {
+        let pk = upsert_checksum(tx, checksum)?;
+        set_inode_checksum(tx, pk, fid)?;
+    }
+    Ok(())
 }
 
 /// Return inode checksum if it exists

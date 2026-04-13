@@ -2,6 +2,7 @@
 use smallvec::{SmallVec};
 use rusqlite::types::{ToSqlOutput, FromSql, FromSqlError, ValueRef, ToSql};
 
+/// Hash Power strength
 pub trait ChecksumPower {
     fn is_weak(&self) -> bool;
     fn is_strong(&self) -> bool;
@@ -124,23 +125,6 @@ impl ChecksumID for ChecksumData {
     }
 }
 
-/*
-impl std::convert::TryFrom<(i64,&[u8])> for (ChecksumName,ChecksumData) {
-    type Error = ();
-    fn try_from((id,bytes): (i64,&[u8])) -> Result<Self,Self::Error> {
-        let x = ChecksumName::try_from(id)?;
-        match x {
-            ChecksumName::XXHash64 => {
-            }
-            ChecksumName::Blake3 => {
-                let x: [u8;32] = bytes.try_into().map_err(|_| ())?;
-                Ok(
-            }
-        }
-    }
-}
-*/
-
 
 /// The actual checksum process
 pub trait ChecksumHasher: ChecksumID {
@@ -154,6 +138,8 @@ pub trait ChecksumHasher: ChecksumID {
 
     /// Returns if this hasher is fresh or not
     fn is_fresh(&self) -> bool;
+
+    fn will_hash(&self) -> bool { true }
 }
 
 
@@ -193,6 +179,9 @@ impl ChecksumHasher for NoHasher {
     fn is_fresh(&self) -> bool {
         self.ingested == 0
     }
+
+    /// Signal that this hasher does not do any hashing
+    fn will_hash(&self) -> bool { false }
 }
 
 /// Multihasher permits calculating multiple checksums at once
