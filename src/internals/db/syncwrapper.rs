@@ -3,6 +3,7 @@ use std::{
     ops::{DerefMut,Not},
     path::PathBuf,
 	os::unix::fs::MetadataExt,
+    fs::Metadata,
 };
 use tokio::{
     sync::{Mutex},
@@ -64,6 +65,11 @@ impl SQLiteDB {
             Ok(is_file.then(|| (fid,state)))
         }).await
     }
+
+    /*
+    pub async fn check_if_reflinked(&self, stat: Metadata, path: String, status: HashDataStatus) -> anyhow::Result<(Box<[Extent]>,String)> {
+    }
+    */
 
     /// Accesses the internal Sqlite database from a thread, as to not block concurrent work.
     async fn access_concurrent<F,R>(&self, lambda: F) -> R

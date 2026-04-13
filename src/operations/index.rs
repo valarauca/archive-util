@@ -41,11 +41,11 @@ impl WalkArgs {
     }
 }
 
-pub fn update_metadata<S>(
+pub fn indexing_stream<S>(
     stream: S,
     metadata_progress: Option<ProgressBar>,
     db: SQLiteDB,
-) -> impl Stream<Item = (String,Fid,HashDataStatus)>
+) -> impl Stream<Item = (String,HashDataStatus,Metadata)>
 where
     S: Stream<Item = (String,Metadata,TimeStamp)>
 {
@@ -57,7 +57,7 @@ where
                 pb.inc_length(1);
             }
             async move {
-                let out = match per_db.update_node_during_fs_walk(metadata, path.clone(), time).await {
+                let out = match per_db.update_node_during_fs_walk(metadata.clone(), path.clone(), time).await {
                     Err(e) => {
                         tracing::error!("{:?}", e);
                         None
@@ -67,7 +67,7 @@ where
                 if let Some(pb) = per_pb {
                     pb.inc(1);
                 }
-                out.map(|(fid,status)| (path,fid,status))
+                out.map(|(_,status)| (path,status,metadata))
             }
         })
 }
