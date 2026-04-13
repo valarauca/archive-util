@@ -9,7 +9,7 @@ pub mod traits;
 #[allow(unused_imports)]
 pub use self::fs::{Dev};
 #[allow(unused_imports)]
-pub use self::inode::{Fid,set_inode_checksum,get_inode_checksum,set_inode_path,lookup_inode_checksum,upsert_inode,update_inode_clean,set_multiple_inode_checksum};
+pub use self::inode::{Fid,set_inode_checksum,get_inode_checksum,set_inode_path,lookup_inode_checksum,upsert_inode,update_inode_clean,set_multiple_inode_checksum,Ino};
 #[allow(unused_imports)]
 pub use self::checksums::{HashDataStatus,upsert_checksum,ChecksumPK,};
 #[allow(unused_imports)]

@@ -20,6 +20,10 @@ impl Ino {
 	pub fn new<M: MetadataExt>(metadata: &M) -> Self {
 		Self(metadata.ino())
 	}
+    pub fn into_fid(&self, dev: Dev) -> Fid {
+        let ino = *self;
+        Fid { ino, dev }
+    }
 }
 impl ToSql for Ino {
 	fn to_sql(&self) -> Result<ToSqlOutput<'_>, rusqlite::Error> {

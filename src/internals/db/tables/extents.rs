@@ -62,6 +62,154 @@ impl ExtentPK {
     pub fn start(&self) -> ExtentStart { self.start }
 }
 
+/// Check if our inode is linked to other inodes
+pub fn find_reflink_candidate(tx: &Transaction, fid: &Fid) -> rusqlite::Result<Option<SmallVec<[Fid;1]>>> {
+	// extremely optimized query
+    // effectively asks "are all the extents for `fid` present, continious, and shared.
+    // If so, are all these extents present elsewhere?
+    const LOOKUP_SHARED: &'static str = r#"
+WITH
+target_extents AS MATERIALIZED (
+    SELECT
+        er.extent_start,
+        er.logical_start,
+        er.logical_end,
+        e.is_shared
+    FROM extent_relationship er
+    JOIN extent e ON e.start = er.extent_start AND e.dev = er.dev
+    WHERE er.ino = ?1 AND er.dev = ?2
+),
+
+validated AS (
+    SELECT
+        extent_start,
+        logical_start,
+        logical_end,
+        is_shared,
+        LAG(logical_end) OVER (ORDER BY logical_start) AS prev_end
+    FROM target_extents
+),
+validation AS (
+    SELECT
+        COUNT(*)       AS extent_count,
+        MIN(is_shared) AS all_shared,
+        SUM(
+            CASE WHEN prev_end IS NOT NULL AND logical_start <> prev_end
+                 THEN 1 ELSE 0
+            END
+        ) AS gap_count
+    FROM validated
+),
+
+target_info AS MATERIALIZED (
+    SELECT i.size, v.extent_count, v.all_shared, v.gap_count
+    FROM inode i
+    CROSS JOIN validation v
+    WHERE i.ino = ?1 AND i.dev = ?2
+)
+
+SELECT
+    er.ino,
+    ti.extent_count,
+    ti.all_shared,
+    ti.gap_count
+FROM target_info ti
+-- CROSS JOIN prevents SQLite from reordering: te drives, er is probed
+CROSS JOIN target_extents te
+CROSS JOIN extent_relationship er
+  ON er.extent_start = te.extent_start AND er.dev = ?2
+JOIN inode i
+  ON i.ino = er.ino AND i.dev = ?2
+WHERE er.ino     <> ?1
+  AND i.size      = ti.size
+  AND ti.extent_count > 0
+  AND ti.all_shared   = 1
+  AND ti.gap_count    = 0
+GROUP BY er.ino, ti.extent_count, ti.all_shared, ti.gap_count
+HAVING
+    COUNT(*) = ti.extent_count
+    AND COUNT(*) = (
+        SELECT COUNT(*) FROM extent_relationship er2
+        WHERE er2.ino = er.ino AND er2.dev = ?2
+    );"#;
+
+    let lambda = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Fid> {
+        Ok(row.get::<usize,Ino>(0)?.into_fid(fid.dev()))
+    };
+
+	let x = tx.prepare(LOOKUP_SHARED)?
+		.query_map((fid.ino(), fid.dev(),), lambda)
+        .optional()?
+        .into_iter()
+        .flat_map(|x| x)
+        .map(|row: rusqlite::Result<Fid>| -> rusqlite::Result<Option<Fid>> { row.optional() })
+        .filter_map(|row: rusqlite::Result<Option<Fid>>| -> Option<rusqlite::Result<Fid>> {
+            match row {
+                Ok(Some(x)) => Some(Ok(x)),
+                Ok(None) => None,
+                Err(e) => Some(Err(e)),
+            }
+        })
+		.collect::<rusqlite::Result<SmallVec<[Fid;1]>>>()?;
+    Ok((!x.is_empty()).then(|| x))
+}
+
+/// Insert a bunch of extents into a db
+pub fn bulk_upsert_extents(tx: &Transaction, fid: &Fid, extents: &[Extent]) -> rusqlite::Result<()> {
+    const EXTENT_UPSERT_STATEMENT: &'static str =r#"insert into 
+extent(start,dev,logical_length,is_aligned,is_compressed,is_encrypted,is_shared,is_last)
+values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+on conflict (start,dev) do update set
+  logical_length = ?3,
+  is_aligned = ?4,
+  is_compressed = ?5,
+  is_encrypted = ?6,
+  is_shared = ?7,
+  is_last = ?8;
+"#;
+
+    const EXTENT_INODE_BRIDGE_STATEMENT: &'static str = r#"
+insert into extent_relationship(extent_start,dev,ino,logical_start,logical_end)
+values (?1, ?2, ?3, ?4, ?5)
+on conflict (extent_start, dev, ino) do update set
+  logical_start = ?4,
+  logical_end = ?5;
+"#;
+
+    let mut extent_upsert_statement = tx.prepare(EXTENT_UPSERT_STATEMENT)?;
+    let mut extent_relationship_stmt = tx.prepare(EXTENT_INODE_BRIDGE_STATEMENT)?;
+
+    let mut pks = Vec::with_capacity(extents.len());
+    for e in extents {
+
+        let start = ExtentStart::from(e);
+        let logical_start = e.file_range.start as i64;
+        let logical_end = e.file_range.end as i64;
+
+        extent_upsert_statement.execute(params![
+            start,
+            fid.dev(),
+            e.size as i64,
+            !e.not_aligned(),
+            e.encoded() && !e.encrypted(),
+            e.encrypted(),
+            e.merged(),
+            e.last(),
+        ])?;
+
+        pks.push(ExtentPK { dev: fid.dev(), start: ExtentStart::from(e) });
+
+        extent_relationship_stmt.execute(params![
+            start,
+            fid.dev(),
+            fid.ino(),
+            logical_start,
+            logical_end,
+        ])?;
+    }
+    Ok(())
+}
+
 /// Check if an existent checksum exists for some data
 pub fn get_extent_checksum(tx: &Transaction, extent_pk: &ExtentPK, kind: ChecksumName) -> rusqlite::Result<Option<ChecksumData>> {
     tx.query_row(
@@ -156,10 +304,7 @@ on conflict (checksum_id, extent_start, dev) do update set
         }
     }
 
-    Ok(ExtentPK {
-        dev: fid.dev(),
-        start: ExtentStart(extent.physical_start as u64),
-    })
+    Ok(ExtentPK::new(fid.dev(), ExtentStart::from(extent)))
 }
 
 

@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS inode (
 );
 CREATE INDEX IF NOT EXISTS inode_number_lookup ON inode(ino);
 CREATE INDEX IF NOT EXISTS ino_size_lookup ON inode(size);
+CREATE INDEX IF NOT EXISTS ino_dev on inode(dev);
 
 -- Purely stores path information
 CREATE TABLE IF NOT EXISTS path (
@@ -53,6 +54,7 @@ create table if not exists path_inode_relationship (
   foreign key (ino,dev) references inode(ino,dev) on delete cascade,
   unique (path_id, ino, dev)
 );
+CREATE INDEX IF NOT EXISTS path_lookup_by_ino_dev on path_inode_relationship(ino,dev);
 
 
 -- Tracks information about the physical extents
@@ -80,13 +82,15 @@ CREATE TABLE IF NOT EXISTS extent_relationship (
 
   -- holds a half open range, purely for convience
   logical_start integer not null,
-  logical_end integer not null,
+  logical_end integer not null check(logical_start < logical_end and logical_end <> 0),
 
   -- constrain on uniqueness data
   foreign key (ino,dev) references inode(ino,dev) on delete cascade,
   foreign key (extent_start,dev) references extent(start,dev) on delete cascade,
   primary key (extent_start, dev, ino)
 );
+create index if not exists extent_relationship_inode_dev on extent_relationship(ino,dev);
+create index if not exists extent_hashes_loop_by_start_dev on extent_relationship(extent_start,dev);
 
 
 create table if not exists checksum_data (
@@ -95,7 +99,7 @@ create table if not exists checksum_data (
   data blob not null,
   unique(kind,data)
 );
-create index if not exists hash_lookup on checksum_data(kind,data);
+create index if not exists hash_lookup_kind on checksum_data(kind);
 
 -- relationship between checksums and extents
 create table if not exists extent_hashes (
@@ -105,6 +109,7 @@ create table if not exists extent_hashes (
    foreign key (extent_start,dev) references extent(start,dev) on delete cascade,
    unique(checksum_id, extent_start, dev)
 );
+create index if not exists extent_hashes_loop_by_extent on extent_hashes(extent_start,dev);
 
 create table if not exists file_hashes (
     checksum_id integer not null references checksum_data(id) on delete cascade,
@@ -113,6 +118,7 @@ create table if not exists file_hashes (
     foreign key (ino,dev) references inode(ino,dev) on delete cascade,
     unique(checksum_id, dev, ino)
 );
+create index if not exists file_hashes_lookup_by_inode_dev on file_hashes(ino,dev);
  
  --- keep track of symlinks 
 create table if not exists symlink_info (
