@@ -157,6 +157,36 @@ WHERE ino = ?1 AND dev = ?2"#,
     Ok(())
 }
 
+/// Checkes if `mtime` as an argument is newer then the copy that is stored.
+///
+pub fn is_inode_stale(tx: &Transaction, fid: Fid, mtime: TimeStamp) -> rusqlite::Result<Option<bool>> {
+    tx.query_row(
+r#"SELECT mtime FROM inode WHERE ino = ?1 AND dev = ?2"#,
+        (fid.ino(), fid.dev()),
+        |row| {
+            let stored_mtime = row.get::<_,TimeStamp>(0)?;
+            Ok(stored_mtime < mtime)
+        }
+    ).optional()
+}
+
+/// Return inode checksum if it exists
+pub fn get_inode_checksum(tx: &Transaction, fid: Fid,kind: ChecksumName) -> rusqlite::Result<Option<ChecksumData>> {
+    tx.query_row(
+r#"SELECT c.data, c.kind
+FROM file_hashes AS f
+JOIN checksum_data AS c ON c.id = f.checksum_id
+WHERE f.dev = ?1
+  AND f.ino = ?2
+  AND c.kind = ?3"#,
+        (fid.dev(), fid.ino(), kind as i64),
+        |row| {
+            let name = row.get::<_,ChecksumName>(1)?;
+            name.make_data(0, row)
+        }
+    ).optional()
+}
+
 /// Link an inode and its checksum
 pub fn set_inode_checksum(tx: &Transaction, ppk: ChecksumPK, fid: Fid) -> rusqlite::Result<()> {
     tx.execute(
@@ -762,5 +792,153 @@ mod tests {
         let fid = Fid::new(&meta);
         assert_eq!(fid.ino().0, 42);
         assert_eq!(fid.dev().0, 100);
+    }
+
+    #[test]
+    fn test_is_inode_stale_returns_false_when_same_mtime() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = now();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+
+        let stored_mtime = meta.packed_mtime().unwrap();
+        let result = is_inode_stale(&tx, fid, stored_mtime).unwrap();
+        assert!(result.is_some());
+        assert_eq!(result.unwrap(), false);
+    }
+
+    #[test]
+    fn test_is_inode_stale_returns_true_when_newer_mtime() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = now();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+
+        let stored_mtime = meta.packed_mtime().unwrap();
+        let newer_mtime = datetime_to_packed(stored_mtime.to_chrono().checked_add_signed(chrono::Duration::seconds(1000)).unwrap()).unwrap();
+        let result = is_inode_stale(&tx, fid, newer_mtime).unwrap();
+        assert!(result.is_some());
+        assert_eq!(result.unwrap(), true);
+    }
+
+    #[test]
+    fn test_is_inode_stale_returns_false_when_older_mtime() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = now();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+
+        let stored_mtime = meta.packed_mtime().unwrap();
+        let older_mtime = datetime_to_packed(stored_mtime.to_chrono().checked_sub_signed(chrono::Duration::seconds(1000)).unwrap()).unwrap();
+        let result = is_inode_stale(&tx, fid, older_mtime).unwrap();
+        assert!(result.is_some());
+        assert_eq!(result.unwrap(), false);
+    }
+
+    #[test]
+    fn test_is_inode_stale_returns_none_when_inode_not_found() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let fid = Fid { ino: Ino(9999), dev: Dev(100) };
+        let now = now();
+        let result = is_inode_stale(&tx, fid, now).unwrap();
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_get_inode_checksum_returns_checksum_when_exists() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = now();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+
+        let expected_xxhash = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let checksum_pk = upsert_checksum(&tx, &expected_xxhash).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+
+        let result = get_inode_checksum(&tx, fid, ChecksumName::XXHash64).unwrap();
+        assert!(result.is_some());
+        assert_eq!(result.unwrap(), expected_xxhash);
+    }
+
+    #[test]
+    fn test_get_inode_checksum_returns_none_when_checksum_not_found() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = now();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+
+        let result = get_inode_checksum(&tx, fid, ChecksumName::XXHash64).unwrap();
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_get_inode_checksum_returns_correct_type() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = now();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+
+        let xxhash = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let blake3 = ChecksumData::Blake3([42; 32]);
+
+        let xxhash_pk = upsert_checksum(&tx, &xxhash).unwrap();
+        let blake3_pk = upsert_checksum(&tx, &blake3).unwrap();
+
+        set_inode_checksum(&tx, xxhash_pk, fid).unwrap();
+        set_inode_checksum(&tx, blake3_pk, fid).unwrap();
+
+        let result_xxhash = get_inode_checksum(&tx, fid, ChecksumName::XXHash64).unwrap();
+        let result_blake3 = get_inode_checksum(&tx, fid, ChecksumName::Blake3).unwrap();
+
+        assert!(result_xxhash.is_some());
+        assert!(result_blake3.is_some());
+        assert_eq!(result_xxhash.unwrap(), xxhash);
+        assert_eq!(result_blake3.unwrap(), blake3);
+    }
+
+    #[test]
+    fn test_get_inode_checksum_works_regardless_of_dirty_status() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 1024);
+        let now = now();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+
+        let expected_xxhash = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let checksum_pk = upsert_checksum(&tx, &expected_xxhash).unwrap();
+        set_inode_checksum(&tx, checksum_pk, fid).unwrap();
+
+        let result_dirty = get_inode_checksum(&tx, fid, ChecksumName::XXHash64).unwrap();
+        assert!(result_dirty.is_some());
+        assert_eq!(result_dirty.unwrap(), expected_xxhash);
+
+        update_inode_clean(&tx, fid, now).unwrap();
+
+        let result_clean = get_inode_checksum(&tx, fid, ChecksumName::XXHash64).unwrap();
+        assert!(result_clean.is_some());
+        assert_eq!(result_clean.unwrap(), expected_xxhash);
     }
 }

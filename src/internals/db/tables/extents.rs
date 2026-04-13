@@ -57,6 +57,23 @@ impl ExtentPK {
     pub fn start(&self) -> ExtentStart { self.start }
 }
 
+/// Check if an existent checksum exists for some data
+pub fn get_extent_checksum(tx: &Transaction, extent_pk: ExtentPK, kind: ChecksumName) -> rusqlite::Result<Option<ChecksumData>> {
+    tx.query_row(
+r#"SELECT c.data, c.kind
+FROM extent_hashes AS eh
+JOIN checksum_data AS c ON c.id = eh.checksum_id
+WHERE eh.extent_start = ?1
+  AND eh.dev = ?2
+  AND c.kind = ?3"#,
+        (extent_pk.start(), extent_pk.dev(), kind as i64),
+        |row| {
+            let name = row.get::<_,ChecksumName>(1)?;
+            name.make_data(0, row)
+        }
+    ).optional()
+}
+
 /// Upsert's a value into the extent table (if it does not already exist)
 /// updating the extent's data if it does.
 ///
@@ -1203,5 +1220,59 @@ mod tests {
 
         let candidates = merge_candidates(&tx, &extent_pk1, ChecksumName::Blake3).unwrap();
         assert!(candidates.is_none());
+    }
+
+    #[test]
+    fn test_get_extent_checksum_exists() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 4096);
+        let now = now();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+
+        let extent = mock_extent(37000, 0..4096, 4096);
+        let expected_xxhash = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
+        let checksums = vec![
+            ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]),
+            ChecksumData::Blake3([42; 32]),
+        ];
+
+        let extent_pk = upsert_extent_info(&tx, fid, &extent, &checksums).unwrap();
+
+        let result = get_extent_checksum(&tx, extent_pk, ChecksumName::XXHash64).unwrap();
+        assert!(result.is_some());
+        assert_eq!(result.unwrap(), expected_xxhash);
+    }
+
+    #[test]
+    fn test_get_extent_checksum_not_found() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let meta = mock_file(1, 100, 4096);
+        let now = now();
+        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+
+        let extent = mock_extent(38000, 0..4096, 4096);
+        let checksums = vec![ChecksumData::Blake3([42; 32])];
+
+        let extent_pk = upsert_extent_info(&tx, fid, &extent, &checksums).unwrap();
+
+        let result = get_extent_checksum(&tx, extent_pk, ChecksumName::XXHash64).unwrap();
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_get_extent_checksum_nonexistent_extent() {
+        let conn = setup_db();
+        let tx = conn.unchecked_transaction().unwrap();
+        insert_test_fs(&tx, 100).unwrap();
+
+        let extent_pk = ExtentPK::new(Dev(100), ExtentStart(99999));
+        let result = get_extent_checksum(&tx, extent_pk, ChecksumName::XXHash64).unwrap();
+        assert!(result.is_none());
     }
 }
