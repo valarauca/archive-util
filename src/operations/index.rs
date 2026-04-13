@@ -18,7 +18,6 @@ use crate::internals::{
         walk::{walk_fs,ReturnItem,IgnoreErrors,Descend},
         system_info::{SystemInfo},
     },
-    time::{TimeStamp},
 };
 
 
@@ -29,7 +28,7 @@ pub struct WalkArgs {
     pub root: PathBuf,
 }
 impl WalkArgs {
-    pub fn into_walk(self,limits: SystemInfo, progress: Option<ProgressBar>) -> Pin<Box<dyn Stream<Item = io::Result<(String, Metadata,TimeStamp)>> + Send + 'static>> {
+    pub fn into_walk(self,limits: SystemInfo, progress: Option<ProgressBar>) -> Pin<Box<dyn Stream<Item = io::Result<(String, Metadata)>> + Send + 'static>> {
         walk_fs(
             limits,
             self.root,
@@ -47,17 +46,17 @@ pub fn indexing_stream<S>(
     db: SQLiteDB,
 ) -> impl Stream<Item = (String,HashDataStatus,Metadata)>
 where
-    S: Stream<Item = (String,Metadata,TimeStamp)>
+    S: Stream<Item = (String,Metadata)>
 {
     stream
-        .filter_map(move |(path,metadata,time)| {
+        .filter_map(move |(path,metadata)| {
             let per_db = db.clone();
             let per_pb = metadata_progress.clone();
             if let Some(pb) = &metadata_progress {
                 pb.inc_length(1);
             }
             async move {
-                let out = match per_db.update_node_during_fs_walk(metadata.clone(), path.clone(), time).await {
+                let out = match per_db.update_node_during_fs_walk(metadata.clone(), path.clone()).await {
                     Err(e) => {
                         tracing::error!("{:?}", e);
                         None

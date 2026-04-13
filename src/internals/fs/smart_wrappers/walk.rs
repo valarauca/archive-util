@@ -22,19 +22,17 @@ use tokio_stream::wrappers::{ReadDirStream};
 use indicatif::{ProgressBar};
 
 use crate::config::regex_helper::{RegexFilter};
-use crate::internals::time::{TimeStamp,now};
 use super::system_info::{SystemInfo};
 
 fn make_stream<S>(
     stream: S,
-) -> impl Stream<Item=io::Result<(String,Metadata,TimeStamp)>> + Send + 'static
+) -> impl Stream<Item=io::Result<(String,Metadata)>> + Send + 'static
 where
     S: Stream<Item=io::Result<tokio::fs::DirEntry>> + Send + 'static,
 {
     stream
         .and_then(|ent: DirEntry| async move { Ok((ent.metadata().await?, ent)) })
-        .filter_map(move |arg: io::Result<(Metadata,DirEntry)>| -> Ready<Option<io::Result<(String,Metadata,TimeStamp)>>> {
-            let now = now();
+        .filter_map(move |arg: io::Result<(Metadata,DirEntry)>| -> Ready<Option<io::Result<(String,Metadata)>>> {
             let (metadata, entry): (Metadata,DirEntry) = match arg {
                 Ok(x) => x,
                 Err(e) => return ready(Some(Err(e))),
@@ -43,7 +41,7 @@ where
                 Ok(path) => path,
                 Err(_) => return ready(None),
             };
-            ready(Some(Ok((path, metadata, now))))
+            ready(Some(Ok((path, metadata))))
         })
 }
 
@@ -51,7 +49,7 @@ where
 
 struct PermittedDirReader {
     _permit: OwnedSemaphorePermit,
-    interior: Pin<Box<dyn Stream<Item = io::Result<(String, Metadata,TimeStamp)>> + Send>>,
+    interior: Pin<Box<dyn Stream<Item = io::Result<(String, Metadata)>> + Send>>,
     depth: usize,
     progress: Option<ProgressBar>,
 }
@@ -79,19 +77,19 @@ impl Drop for PermittedDirReader {
     }
 }
 impl Stream for PermittedDirReader {
-    type Item = io::Result<(usize, String, Metadata,TimeStamp)>;
+    type Item = io::Result<(usize, String, Metadata)>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
         this.interior
             .as_mut()
             .poll_next(cx)
-            .map(|opt| opt.map(|res| res.map(|(path, meta, ts)| (this.depth, path, meta, ts))))
+            .map(|opt| opt.map(|res| res.map(|(path, meta)| (this.depth, path, meta))))
     }
 }
 
 
-type BoxedDirStream = Pin<Box<dyn Stream<Item = io::Result<(usize, String, Metadata, TimeStamp)>> + Send + 'static>>;
+type BoxedDirStream = Pin<Box<dyn Stream<Item = io::Result<(usize, String, Metadata)>> + Send + 'static>>;
 
 fn make_reader_stream(
     depth: usize,
@@ -149,7 +147,7 @@ where
     R: Fn(&Metadata,&Path,usize) -> bool + Unpin + Send + Sync + 'static,
     E: Fn(&io::Error) -> bool + Unpin + Send + Sync + 'static,
 {
-    type Item = io::Result<(String, Metadata,TimeStamp)>;
+    type Item = io::Result<(String, Metadata)>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
@@ -162,7 +160,7 @@ where
                 None => return Poll::Ready(None),
                 Some(res) => res,
             };
-            let (depth, path, metadata, ts) = match res {
+            let (depth, path, metadata) = match res {
                 Err(e) => {
                     if (this.skip_err)(&e) {
                         continue;
@@ -177,7 +175,7 @@ where
                 this.current.push(make_reader_stream(depth + 1, p.to_path_buf(), this.permits.clone(), this.pb.clone()));
             }
             if (this.should_return)(&metadata, p, depth) {
-                return Poll::Ready(Some(Ok((path, metadata, ts))));
+                return Poll::Ready(Some(Ok((path, metadata))));
             }
             continue;
         }
@@ -316,7 +314,7 @@ pub fn walk_fs(
     crawl_filter: Descend,
     errors: IgnoreErrors,
     pb: Option<ProgressBar>,
-) -> Pin<Box<dyn Stream<Item = io::Result<(String, Metadata,TimeStamp)>> + Send + 'static>> {
+) -> Pin<Box<dyn Stream<Item = io::Result<(String, Metadata)>> + Send + 'static>> {
     let descend_item = crawl_filter.make_descend();
     let return_item = return_filter.make_return_filter();
     let err = errors.make_error_filter();

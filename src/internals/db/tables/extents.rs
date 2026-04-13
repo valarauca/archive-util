@@ -547,7 +547,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(1000, 0..4096, 4096);
         let checksums = vec![ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8])];
@@ -566,7 +566,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(2000, 0..4096, 4096);
 
@@ -588,7 +588,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(3000, 0..4096, 4096);
 
@@ -610,7 +610,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(4000, 0..4096, 4096);
         let checksums = vec![
@@ -636,7 +636,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(5000, 0..4096, 4096);
         let checksums = vec![ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8])];
@@ -663,8 +663,8 @@ mod tests {
         let meta1 = mock_file(1, 100, 4096);
         let meta2 = mock_file(2, 100, 4096);
         let now = now();
-        let (fid1, _) = upsert_inode(&tx, &meta1, now).unwrap();
-        let (fid2, _) = upsert_inode(&tx, &meta2, now).unwrap();
+        let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
+        let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
         let extent = mock_extent(6000, 0..4096, 4096);
 
@@ -694,7 +694,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(7000, 0..4096, 4096);
         let expected_xxhash = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -721,7 +721,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(8000, 0..4096, 4096);
         let checksums = vec![
@@ -758,8 +758,8 @@ mod tests {
         let meta1 = mock_file(1, 100, 4096);
         let meta2 = mock_file(2, 100, 4096);
         let now = now();
-        let (fid1, _) = upsert_inode(&tx, &meta1, now).unwrap();
-        let (fid2, _) = upsert_inode(&tx, &meta2, now).unwrap();
+        let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
+        let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
         let path1_pk = upsert_path(&tx, "/test/file1.txt").unwrap();
         let path2_pk = upsert_path(&tx, "/test/file2.txt").unwrap();
@@ -798,7 +798,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(11000, 0..4096, 4096);
         let checksums = vec![ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8])];
@@ -818,8 +818,8 @@ mod tests {
         let meta1 = mock_file(1, 100, 4096);
         let meta2 = mock_file(2, 100, 8192);
         let now = now();
-        let (fid1, _) = upsert_inode(&tx, &meta1, now).unwrap();
-        let (fid2, _) = upsert_inode(&tx, &meta2, now).unwrap();
+        let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
+        let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
         let path_pk = upsert_path(&tx, "/test/file2.txt").unwrap();
         tx.execute(
@@ -848,7 +848,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(14000, 0..4096, 4096);
 
@@ -880,8 +880,8 @@ mod tests {
         let meta1 = mock_file(1, 100, 4096);
         let meta2 = mock_file(2, 100, 4096);
         let now = now();
-        let (fid1, _) = upsert_inode(&tx, &meta1, now).unwrap();
-        let (fid2, _) = upsert_inode(&tx, &meta2, now).unwrap();
+        let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
+        let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
         let extent = mock_extent(15000, 0..4096, 4096);
 
@@ -913,7 +913,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(16000, 0..4096, 4096);
         let checksums = vec![ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8])];
@@ -938,7 +938,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = Extent {
             physical_start: 17000,
@@ -965,7 +965,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = Extent {
             physical_start: 18000,
@@ -992,7 +992,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = Extent {
             physical_start: 19000,
@@ -1020,8 +1020,8 @@ mod tests {
         let meta1 = mock_file(1, 100, 8192);
         let meta2 = mock_file(2, 100, 4096);
         let now = now();
-        let (fid1, _) = upsert_inode(&tx, &meta1, now).unwrap();
-        let (fid2, _) = upsert_inode(&tx, &meta2, now).unwrap();
+        let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
+        let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
         let extent1 = mock_extent(20000, 0..8192, 8192);
         let extent2 = mock_extent(20000, 4096..8192, 4096);
@@ -1052,7 +1052,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent_initial = mock_extent(21000, 0..4096, 4096);
         upsert_extent_info(&tx, fid, &extent_initial, &[]).unwrap();
@@ -1090,7 +1090,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent_aligned = mock_extent(22000, 0..4096, 4096);
         upsert_extent_info(&tx, fid, &extent_aligned, &[]).unwrap();
@@ -1128,7 +1128,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent_not_last = mock_extent(24000, 0..4096, 4096);
         upsert_extent_info(&tx, fid, &extent_not_last, &[]).unwrap();
@@ -1164,7 +1164,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(26000, 0..4096, 4096);
         let initial_checksums = vec![ChecksumData::XXHash64([1; 8])];
@@ -1200,7 +1200,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(27000, 0..4096, 4096);
         let checksums = vec![ChecksumData::Blake3([1; 32])];
@@ -1219,7 +1219,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let path_pk = upsert_path(&tx, "/test/self.txt").unwrap();
         tx.execute(
@@ -1250,9 +1250,9 @@ mod tests {
         meta_newer.ctime = 3000000000;
 
         let now = now();
-        let (fid_old, _) = upsert_inode(&tx, &meta_old, now).unwrap();
-        let (fid_new, _) = upsert_inode(&tx, &meta_new, now).unwrap();
-        let (fid_newer, _) = upsert_inode(&tx, &meta_newer, now).unwrap();
+        let (fid_old, _) = upsert_inode(&tx, &meta_old).unwrap();
+        let (fid_new, _) = upsert_inode(&tx, &meta_new).unwrap();
+        let (fid_newer, _) = upsert_inode(&tx, &meta_newer).unwrap();
 
         let path_old = upsert_path(&tx, "/test/old.txt").unwrap();
         let path_new = upsert_path(&tx, "/test/new.txt").unwrap();
@@ -1303,8 +1303,8 @@ mod tests {
         let meta1 = mock_file(1, 100, 4096);
         let meta2 = mock_file(2, 100, 4096);
         let now = now();
-        let (fid1, _) = upsert_inode(&tx, &meta1, now).unwrap();
-        let (fid2, _) = upsert_inode(&tx, &meta2, now).unwrap();
+        let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
+        let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
         let path1a_pk = upsert_path(&tx, "/test/file1a.txt").unwrap();
         let path1b_pk = upsert_path(&tx, "/test/file1b.txt").unwrap();
@@ -1350,8 +1350,8 @@ mod tests {
         let meta1 = mock_file(1, 100, 4096);
         let meta2 = mock_file(2, 100, 4096);
         let now = now();
-        let (fid1, _) = upsert_inode(&tx, &meta1, now).unwrap();
-        let (fid2, _) = upsert_inode(&tx, &meta2, now).unwrap();
+        let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
+        let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
         let path_pk = upsert_path(&tx, "/test/other.txt").unwrap();
         tx.execute(
@@ -1380,7 +1380,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(37000, 0..4096, 4096);
         let expected_xxhash = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -1404,7 +1404,7 @@ mod tests {
 
         let meta = mock_file(1, 100, 4096);
         let now = now();
-        let (fid, _) = upsert_inode(&tx, &meta, now).unwrap();
+        let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(38000, 0..4096, 4096);
         let checksums = vec![ChecksumData::Blake3([42; 32])];

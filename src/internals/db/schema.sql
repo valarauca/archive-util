@@ -29,9 +29,6 @@ CREATE TABLE IF NOT EXISTS inode (
     atime integer not null,
     ctime integer not null,
     mtime integer not null,
-    
-    -- last time this program updated this data
-    last_updated integer not null,
     hash_data_dirty integer check (hash_data_dirty in (0,1,2)),
     
     PRIMARY KEY (ino,dev)

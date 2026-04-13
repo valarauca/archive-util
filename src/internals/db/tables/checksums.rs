@@ -258,7 +258,7 @@ mod tests {
         ).unwrap();
 
         tx.execute(
-            "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (1, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+            "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, hash_data_dirty) VALUES (1, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 0)",
             (),
         ).unwrap();
 
@@ -289,12 +289,12 @@ mod tests {
         ).unwrap();
 
         tx.execute(
-            "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (1, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+            "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, hash_data_dirty) VALUES (1, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 0)",
             (),
         ).unwrap();
 
         tx.execute(
-            "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (2, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+            "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, hash_data_dirty) VALUES (2, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 0)",
             (),
         ).unwrap();
 
@@ -330,7 +330,7 @@ mod tests {
         ).unwrap();
 
         tx.execute(
-            "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (1, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+            "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, hash_data_dirty) VALUES (1, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 0)",
             (),
         ).unwrap();
 
@@ -364,7 +364,7 @@ mod tests {
 
         for ino in 1..=5 {
             tx.execute(
-                "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, last_updated, hash_data_dirty) VALUES (?1, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 2000000000, 0)",
+                "INSERT INTO inode (ino, dev, nlink, uid, gid, size, is_dir, is_file, is_symlink, atime, ctime, mtime, hash_data_dirty) VALUES (?1, 100, 1, 1000, 1000, 1024, 0, 1, 0, 1000000000, 1000000000, 1000000000, 0)",
                 (ino,),
             ).unwrap();
         }

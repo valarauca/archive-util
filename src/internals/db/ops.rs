@@ -27,13 +27,13 @@ update inode set hash_data_dirty = 0, last_update = ?1
 }
 
 pub fn set_file_hash<M: MetadataExt>(
-    t: &Transaction, 
+    t: &Transaction,
     metadata: &M
     checksums: &[Checksum],
     now: i64,
 ) -> rusqlite::Result<()> {
     t.execute("update inodes
-    let fid = upsert_inode(t, metadata, now)?;
+    let fid = upsert_inode(t, metadata)?;
     let pk = upsert_path(t, path)?;
     t.execute("insert into path_inode_relationship(path_id,ino,dev) values (?1, ?2, ?3) on conflict(path_id,ino,dev) do nothing", (pk,fd.ino(),fd.dev(),))?;
     
