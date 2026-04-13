@@ -118,17 +118,20 @@ on conflict (extent_start, dev, ino) do update set
         ]
     )?;
 
-    for checksum in checksums {
-        let checksum_pk = upsert_checksum(t, checksum)?;
-        t.execute(
+    if !checksums.is_empty() {
+        let mut stmt = t.prepare(
 r#"insert into extent_hashes(checksum_id,extent_start,dev)
 values (?1, ?2, ?3)
 on conflict (checksum_id, extent_start, dev) do update set
   checksum_id = ?1,
   extent_start = ?2,
-  dev = ?3"#,
-            params![checksum_pk, physical_start, fid.dev()]
+  dev = ?3"#
         )?;
+
+        for checksum in checksums {
+            let checksum_pk = upsert_checksum(t, checksum)?;
+            stmt.execute(params![checksum_pk, physical_start, fid.dev()])?;
+        }
     }
 
     Ok(ExtentPK {
@@ -224,29 +227,37 @@ pub fn merge_candidates(
 ) -> rusqlite::Result<Option<SmallVec<[String;1]>>> {
 
     let mut stmt = t.prepare(
-r#"SELECT DISTINCT p.path
-FROM extent_hashes AS eh1
-JOIN checksum_data AS c ON c.id = eh1.checksum_id
-JOIN extent_hashes AS eh2
-  ON eh2.checksum_id = c.id
-JOIN extent AS e1 ON e1.start = eh1.extent_start AND e1.dev = eh1.dev
-JOIN extent AS e2 ON e2.start = eh2.extent_start AND e2.dev = eh2.dev
-JOIN extent_relationship AS er
-  ON er.extent_start = eh2.extent_start
- AND er.dev = eh2.dev
-JOIN inode AS i
-  ON i.ino = er.ino
- AND i.dev = er.dev
-JOIN path_inode_relationship AS pir
-  ON pir.ino = i.ino
- AND pir.dev = i.dev
+r#"WITH matching_checksums AS (
+    SELECT DISTINCT c.id, e.logical_length
+    FROM checksum_data AS c
+    JOIN extent_hashes AS eh ON eh.checksum_id = c.id
+    JOIN extent AS e ON e.start = eh.extent_start AND e.dev = eh.dev
+    WHERE eh.extent_start = ?1
+      AND eh.dev = ?2
+      AND c.kind = ?3
+),
+matching_extents AS (
+    SELECT DISTINCT eh.extent_start
+    FROM extent_hashes AS eh
+    JOIN matching_checksums AS m ON eh.checksum_id = m.id
+    JOIN extent AS e ON e.start = eh.extent_start AND e.dev = eh.dev
+    WHERE eh.dev = ?2
+      AND e.logical_length = m.logical_length
+      AND eh.extent_start != ?1
+),
+matching_inodes AS (
+    SELECT i.ino, MIN(i.ctime) as min_ctime
+    FROM inode AS i
+    JOIN extent_relationship AS er ON er.ino = i.ino AND er.dev = i.dev
+    JOIN matching_extents AS m ON er.extent_start = m.extent_start
+    WHERE er.dev = ?2
+    GROUP BY i.ino
+)
+SELECT DISTINCT p.path
+FROM matching_inodes AS mi
+JOIN path_inode_relationship AS pir ON pir.ino = mi.ino AND pir.dev = ?2
 JOIN path AS p ON p.path_id = pir.path_id
-WHERE eh1.extent_start = ?1
-  AND eh1.dev = ?2
-  AND c.kind = ?3
-  AND e1.logical_length = e2.logical_length
-  AND (eh2.extent_start != ?1 OR eh2.dev != ?2)
-ORDER BY i.ctime ASC"#
+ORDER BY mi.min_ctime ASC"#
     )?;
 
     let results = stmt.query_map(
