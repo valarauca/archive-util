@@ -30,12 +30,12 @@ CREATE TABLE IF NOT EXISTS inode (
     ctime integer not null,
     mtime integer not null,
     hash_data_dirty integer check (hash_data_dirty in (0,1,2)),
-    
     PRIMARY KEY (ino,dev)
 );
 CREATE INDEX IF NOT EXISTS inode_number_lookup ON inode(ino);
 CREATE INDEX IF NOT EXISTS ino_size_lookup ON inode(size);
 CREATE INDEX IF NOT EXISTS ino_dev on inode(dev);
+CREATE INDEX IF NOT EXISTS inode_reflink_candidate on inode(dev, size, extent_count);
 
 -- Purely stores path information
 CREATE TABLE IF NOT EXISTS path (
@@ -76,6 +76,10 @@ CREATE TABLE IF NOT EXISTS extent_relationship (
   extent_start integer not null,
   dev integer not null references fs(dev) on delete cascade,
   ino integer not null,
+  
+  -- relationship with other extents in the same file
+  sequence_id integer not null, -- index of 'this' extent in relation to the file
+  total_extents integer not null, -- total extents 'this' file has.
 
   -- holds a half open range, purely for convience
   logical_start integer not null,
@@ -86,8 +90,12 @@ CREATE TABLE IF NOT EXISTS extent_relationship (
   foreign key (extent_start,dev) references extent(start,dev) on delete cascade,
   primary key (extent_start, dev, ino)
 );
+-- find extents by file
 create index if not exists extent_relationship_inode_dev on extent_relationship(ino,dev);
+-- find extents for duplication
 create index if not exists extent_hashes_loop_by_start_dev on extent_relationship(extent_start,dev);
+-- order extents when finding duplicates
+CREATE INDEX IF NOT EXISTS extent_relationship_seq ON extent_relationship(dev, seq_id);
 
 
 create table if not exists checksum_data (

@@ -204,6 +204,10 @@ impl FileMap {
     pub fn is_sparse(&self) -> bool {
         self.extents.iter().any(|e| e.flags.unwritten())
     }
+    /// All extents are shared
+    pub fn all_shared(&self) -> bool {
+        self.extents.iter().all(|e| e.flags.merged())
+    }
 }
 
 

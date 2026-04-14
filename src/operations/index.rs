@@ -3,6 +3,7 @@ use std::{
     pin::{Pin},
     fs::{Metadata},
     io::{self},
+    collections::{HashSet},
 };
 
 use indicatif::ProgressBar;
@@ -43,8 +44,10 @@ impl WalkArgs {
 pub fn indexing_stream<S>(
     stream: S,
     metadata_progress: Option<ProgressBar>,
+    extent_reading: Option<ProgressBar>,
+    info: SystemInfo,
     db: SQLiteDB,
-) -> impl Stream<Item = (String,HashDataStatus,Metadata)>
+) -> impl Stream<Item = (String,HashDataStatus,Metadata,Option<HashSet<String>>)>
 where
     S: Stream<Item = (String,Metadata)>
 {
@@ -67,6 +70,11 @@ where
                     pb.inc(1);
                 }
                 out.map(|(_,status)| (path,status,metadata))
+            }
+        })
+        .filter_map(move |path,status,metadata| {
+            if let Some(pb) = extent_reading.clone() {
+                
             }
         })
 }

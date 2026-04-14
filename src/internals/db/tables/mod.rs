@@ -13,6 +13,6 @@ pub use self::inode::{Fid,set_inode_checksum,get_inode_checksum,set_inode_path,l
 #[allow(unused_imports)]
 pub use self::checksums::{HashDataStatus,upsert_checksum,ChecksumPK,};
 #[allow(unused_imports)]
-pub use self::extents::{ExtentStart,ExtentPK,get_extent_checksum,upsert_extent_info};
+pub use self::extents::{ExtentStart,ExtentPK,get_extent_checksum,upsert_extent_info,find_reflink_candidate,bulk_upsert_extents};
 #[allow(unused_imports)]
-pub use self::path::{PathPK};
+pub use self::path::{PathPK,upsert_path};

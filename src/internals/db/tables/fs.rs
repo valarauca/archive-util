@@ -160,20 +160,25 @@ pub fn supports_fieclone(t: &Transaction, dev: &Dev) -> Result<Option<bool>> {
 
 /// Update the FS signified by `dev`.
 pub fn insert_or_update_fs(t: &Transaction, statfs: &StatFS) -> Result<()> {
+    const UPDATE_FILE_SYSTEM: &'static str = r#"
+insert into fs (dev, magic, block_size, blocks_used, blocks_free, blocks_total, inodes_used, inodes_free, supports_reflink, supports_fieclone, flags)
+ values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+ on conflict(dev) do update set
+   magic = excluded.magic,
+   block_size = excluded.block_size,
+   blocks_used = excluded.blocks_used,
+   blocks_free = excluded.blocks_free,
+   blocks_total = excluded.blocks_total,
+   inodes_used = excluded.inodes_used,
+   inodes_free = excluded.inodes_free,
+   supports_reflink = excluded.supports_reflink,
+   supports_fieclone = excluded.supports_fieclone,
+   supports_fiemap = true,
+   readonly = false,
+   offline = false
+   flags = excluded.flags;
+"#;
 	t.execute(
-		"insert into fs (dev, magic, block_size, blocks_used, blocks_free, blocks_total, inodes_used, inodes_free, supports_reflink, supports_fieclone, flags)
-		 values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-		 on conflict(dev) do update set
-		   magic = excluded.magic,
-		   block_size = excluded.block_size,
-		   blocks_used = excluded.blocks_used,
-		   blocks_free = excluded.blocks_free,
-		   blocks_total = excluded.blocks_total,
-		   inodes_used = excluded.inodes_used,
-		   inodes_free = excluded.inodes_free,
-		   supports_reflink = excluded.supports_reflink,
-		   supports_fieclone = excluded.supports_fieclone,
-		   flags = excluded.flags",
            (
 			&statfs.dev,
 			&statfs.magic,

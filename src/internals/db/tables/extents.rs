@@ -1,5 +1,6 @@
 use std::{
 	os::unix::fs::MetadataExt,
+    collections::{HashSet},
 };
 
 use smallvec::SmallVec;
@@ -63,7 +64,7 @@ impl ExtentPK {
 }
 
 /// Check if our inode is linked to other inodes
-pub fn find_reflink_candidate(tx: &Transaction, fid: &Fid) -> rusqlite::Result<Option<SmallVec<[Fid;1]>>> {
+pub fn find_reflink_candidate(tx: &Transaction, fid: &Fid) -> rusqlite::Result<Option<HashSet<String>>> {
 	// extremely optimized query
     // effectively asks "are all the extents for `fid` present, continious, and shared.
     // If so, are all these extents present elsewhere?
@@ -106,35 +107,43 @@ target_info AS MATERIALIZED (
     FROM inode i
     CROSS JOIN validation v
     WHERE i.ino = ?1 AND i.dev = ?2
+),
+
+matches AS MATERIALIZED (
+    SELECT
+        er.ino,
+        ti.extent_count,
+        ti.all_shared,
+        ti.gap_count
+    FROM target_info ti
+    CROSS JOIN target_extents te
+    CROSS JOIN extent_relationship er
+      ON er.extent_start = te.extent_start AND er.dev = ?2
+    JOIN inode i
+      ON i.ino = er.ino AND i.dev = ?2
+    WHERE er.ino     <> ?1
+      AND i.size      = ti.size
+      AND ti.extent_count > 0
+      AND ti.all_shared   = 1
+      AND ti.gap_count    = 0
+    GROUP BY er.ino, ti.extent_count, ti.all_shared, ti.gap_count
+    HAVING
+        COUNT(*) = ti.extent_count
+        AND COUNT(*) = (
+            SELECT COUNT(*) FROM extent_relationship er2
+            WHERE er2.ino = er.ino AND er2.dev = ?2
+        )
 )
+SELECT p.path
+FROM matches m
+JOIN path_inode_relationship pir
+  ON pir.ino = m.ino AND pir.dev = ?2
+JOIN path p
+  ON p.path_id = pir.path_id;
+"#;
 
-SELECT
-    er.ino,
-    ti.extent_count,
-    ti.all_shared,
-    ti.gap_count
-FROM target_info ti
--- CROSS JOIN prevents SQLite from reordering: te drives, er is probed
-CROSS JOIN target_extents te
-CROSS JOIN extent_relationship er
-  ON er.extent_start = te.extent_start AND er.dev = ?2
-JOIN inode i
-  ON i.ino = er.ino AND i.dev = ?2
-WHERE er.ino     <> ?1
-  AND i.size      = ti.size
-  AND ti.extent_count > 0
-  AND ti.all_shared   = 1
-  AND ti.gap_count    = 0
-GROUP BY er.ino, ti.extent_count, ti.all_shared, ti.gap_count
-HAVING
-    COUNT(*) = ti.extent_count
-    AND COUNT(*) = (
-        SELECT COUNT(*) FROM extent_relationship er2
-        WHERE er2.ino = er.ino AND er2.dev = ?2
-    );"#;
-
-    let lambda = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Fid> {
-        Ok(row.get::<usize,Ino>(0)?.into_fid(fid.dev()))
+    let lambda = |row: &rusqlite::Row<'_>| -> rusqlite::Result<String> {
+    	row.get::<usize,String>(0)
     };
 
 	let x = tx.prepare(LOOKUP_SHARED)?
@@ -142,15 +151,15 @@ HAVING
         .optional()?
         .into_iter()
         .flat_map(|x| x)
-        .map(|row: rusqlite::Result<Fid>| -> rusqlite::Result<Option<Fid>> { row.optional() })
-        .filter_map(|row: rusqlite::Result<Option<Fid>>| -> Option<rusqlite::Result<Fid>> {
+        .map(|row: rusqlite::Result<String>| -> rusqlite::Result<Option<String>> { row.optional() })
+        .filter_map(|row: rusqlite::Result<Option<String>>| -> Option<rusqlite::Result<String>> {
             match row {
                 Ok(Some(x)) => Some(Ok(x)),
                 Ok(None) => None,
                 Err(e) => Some(Err(e)),
             }
         })
-		.collect::<rusqlite::Result<SmallVec<[Fid;1]>>>()?;
+		.collect::<rusqlite::Result<HashSet<String>>>()?;
     Ok((!x.is_empty()).then(|| x))
 }
 

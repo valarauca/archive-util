@@ -2,8 +2,9 @@ use std::{
     sync::{Arc},
     ops::{DerefMut,Not},
     path::PathBuf,
+    collections::{HashSet},
 	os::unix::fs::MetadataExt,
-    fs::Metadata,
+    fs::{Metadata,OpenOptions},
 };
 use tokio::{
     sync::{Mutex},
@@ -14,8 +15,9 @@ use rusqlite::{
 
 use crate::internals::{
     digest::{ChecksumName,ChecksumData},
-    fs::native_wrappers::{get_fs_info_path},
+    fs::native_wrappers::{get_fs_info_path,read_extents,FileMap},
     db::tables::{
+        find_reflink_candidate,bulk_upsert_extents,
         inode::{lookup_inode_checksum,upsert_inode,set_inode_path,Fid,set_inode_checksum},
         fs::{fs_exists,insert_or_update_fs},
         path::{upsert_path},
@@ -65,10 +67,22 @@ impl SQLiteDB {
         }).await
     }
 
-    /*
-    pub async fn check_if_reflinked(&self, stat: Metadata, path: String, status: HashDataStatus) -> anyhow::Result<(Box<[Extent]>,String)> {
+    pub async fn check_if_reflinked(&self, stat: Metadata, path: String) -> anyhow::Result<(FileMap,Option<HashSet<String>>)> {
+        self.access_concurrent(move |conn| -> anyhow::Result<(FileMap,Option<HashSet<String>>)> {
+            let tx = conn.transaction()?;
+            let f = OpenOptions::new().read(true).write(false).open(&path)?;
+            let extents = read_extents(&f)?;
+            let fid = Fid::new(&stat);
+            bulk_upsert_extents(&tx, &fid, &extents.extents)?;
+            let reflinks = if extents.all_shared() {
+                find_reflink_candidate(&tx, &fid)?
+            } else {
+                None
+            };
+            tx.commit()?;
+            Ok((extents,reflinks))
+        }).await
     }
-    */
 
     /// Accesses the internal Sqlite database from a thread, as to not block concurrent work.
     async fn access_concurrent<F,R>(&self, lambda: F) -> R

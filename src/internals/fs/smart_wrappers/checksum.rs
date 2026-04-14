@@ -99,6 +99,23 @@ pub fn file_digest(
     if let Some(pb) = file_hashing {
         pb.inc_length(stat.len());
     }
+   
+    let dev = Dev::new(stat);
+    let fid = Fid::new(stat);
+    bulk_upsert_extents(tx, &fid, &extent_map.extents)?;
+   
+    // check if this file is a reference link of another
+    // If a reflink exists, this will implicitly check if
+    // it is still valid
+    let any = find_reflink_candidate(tx, &fid)
+        .into_iter()
+        .flat_map(|paths| paths.into_iter())
+        // eventually handle deletions, but who deletes data?!?
+        .filter_map(|path| std::fs::symlink_metadata(&path).ok().map(|m| (path,m)))
+        .filter_map(|(_,m)| upsert_inode(tx, &m).ok())
+        .filter(|(fid,status)| matches!(status, HashDataStatus::Clean))
+        .map(|(fid,_))| fid)
+        .next();
 
     let size = stat.len() as usize;
     let mut map = if extent_hasher.will_hash() || file_hasher.will_hash() {
@@ -107,7 +124,6 @@ pub fn file_digest(
         None
     };
 
-    let dev = Dev::new(stat);
     for e in extent_map.extents.iter() {
 
         if e.flags.unwritten() {
