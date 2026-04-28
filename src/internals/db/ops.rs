@@ -1,5 +1,8 @@
 use std::{
 	os::unix::fs::MetadataExt,
+    io::{ErrorKind},
+    fs::{Metadata},
+    ops::{Not},
 };
 use rusqlite::{
     Transaction,
@@ -10,32 +13,53 @@ use super::tables::{
     path::{PathPK,upsert_path},
 };
 
+#[derive(Clone)]
+pub(crate) enum DBStat {
+    /// DBStat was invoked on a path that does not exist
+    Tocou,
+    /// DBStat was invoked on an irregular file (e.g.: pipe, socket, block, etc.)
+    Irregular,
+    /// Recusive symlink resolution required > 40 steps.
+    /// As of Linux v4.2 this many symlinks will trigger `ELOOP`
+    TooRecursive,
+}
 
 /*
-struct UpdateInodeChecksum<'a> {
-    inner: Statement<'a>,
-}
-impl UpdateInodeChecksum<'a> {
+pub(crate) fn db_sync_stat(tx: &Transaction<'_>, path: &str, depth: usize) -> anyhow::Result<DBStat> {
+    if depth >= 40 {
+        return Ok(DBStat::TooRecursive);
+    }
 
-    fn exec(&self, file: Fid, checksum: &ChecksumData)
-}
+    let stat = match std::fs::symlink_metdata(&path) {
+        Ok(stat) => stat,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            delete_path(tx, path)?;
+            return Ok(DBStat::Tocou);
+        }
+        Err(e) => return Err(e.into()),
+    };
 
-fn update_digest<'a>(t: &'a Transaction) -> rusqlite::Result<Statement<'_>> {
-    t.prepare(r#"
-update inode set hash_data_dirty = 0, last_update = ?1
-"#
-}
+    if !stat.is_file() || !stat.is_dir() || !stat.is_symlink() {
+        return Ok(DBStat::Irregular);
+    }
 
-pub fn set_file_hash<M: MetadataExt>(
-    t: &Transaction,
-    metadata: &M
-    checksums: &[Checksum],
-    now: i64,
-) -> rusqlite::Result<()> {
-    t.execute("update inodes
-    let fid = upsert_inode(t, metadata)?;
-    let pk = upsert_path(t, path)?;
-    t.execute("insert into path_inode_relationship(path_id,ino,dev) values (?1, ?2, ?3) on conflict(path_id,ino,dev) do nothing", (pk,fd.ino(),fd.dev(),))?;
-    
+    if fs_exists(&tx, &stat)?.not() {
+        let statfs = get_fs_info_path(&path, &stat)?;
+        insert_or_update_fs(&tx, &statfs)?;
+    }
+    let (fid, status) = upsert_inode(&tx, &m)?;
+    let ppk = upsert_path(&tx, &path)?;
+    set_inode_path(&tx, ppk, fid)?;
+
+    if stat.is_symlink() {
+        let target = match std::fs::read_link(&path) {
+            Ok(target) => target,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                delete_path(tx, path)?;
+                return Ok(DBStat::Tocou);
+            }
+            Err(e) => return Err(e.into()),
+        };
+    }
 }
 */

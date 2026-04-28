@@ -131,7 +131,6 @@ create table if not exists symlink_info (
     target_dev integer null references fs(dev),
     is_broken integer not null check (is_broken in (0,1)),
     path_data text not null,
-    last_update integer not null,
     foreign key (own_ino,own_dev) references inode(ino,dev) on delete cascade,
     foreign key (target_ino,target_dev) REFERENCES inode(ino,dev) on delete set NULL,
     primary key (own_ino,own_dev)

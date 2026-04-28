@@ -26,6 +26,16 @@ pub fn upsert_path(tx: &Transaction, path: &str) -> rusqlite::Result<PathPK> {
     )
 }
 
+/// Remove a specific path from the database by its path string
+pub fn delete_path(tx: &Transaction, path: &str) -> rusqlite::Result<bool> {
+    match tx.execute(include_str!("../queries/delete_path.sql"), (path,)) {
+        Ok(0) => Ok(false),
+        Ok(_) => Ok(true),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Remove paths which do not map to an inode
 pub fn clean_paths(t: &Transaction) -> rusqlite::Result<usize> {
     t.execute("delete from path where path_id not in (select path_id from path_inode_relationship )", ())

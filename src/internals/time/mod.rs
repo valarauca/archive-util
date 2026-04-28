@@ -122,11 +122,29 @@ fn unix_time(secs: i64, nsecs: i64) -> Result<TimeStamp,&'static str> {
 
 /// Returns the packed time type
 pub trait PackedTime {
+    fn is_symlink(&self) -> bool;
+    fn is_file(&self) -> bool;
+    fn is_dir(&self) -> bool;
+    fn is_special(&self) -> bool {
+        !(self.is_symlink() || self.is_file() || self.is_dir())
+    }
+
 	fn packed_atime(&self) -> Result<TimeStamp,&'static str>;
 	fn packed_mtime(&self) -> Result<TimeStamp,&'static str>;
 	fn packed_ctime(&self) -> Result<TimeStamp,&'static str>;
 }
 impl<T:std::os::unix::fs::MetadataExt> PackedTime for T {
+    
+    fn is_symlink(&self) -> bool {
+        0 != self.mode() & libc::S_IFLNK
+    }
+    fn is_file(&self) -> bool {
+        0 != self.mode() & libc::S_IFREG
+    }
+    fn is_dir(&self) -> bool {
+        0 != self.mode() & libc::S_IFDIR
+    }
+
 	fn packed_atime(&self) -> Result<TimeStamp,&'static str> {
 		unix_time(self.atime(), self.atime_nsec())
 	}	

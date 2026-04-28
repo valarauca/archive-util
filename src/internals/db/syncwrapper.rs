@@ -74,14 +74,10 @@ impl SQLiteDB {
         self.access_concurrent(move |conn| -> anyhow::Result<(Fid,Metadata)> {
             let tx = conn.transaction()?;
 
-            let stat = std::fs::symlink_metdata(&path).with_context(||path)?;
-            if fs_exists(&tx, &stat)?.not() {
-                let statfs = get_fs_info_path(&path, &stat)?;
-                insert_or_update_fs(&tx, &statfs)?;
+
+            if stat.is_symlink() {
+                
             }
-            let (fid, status) = upsert_inode(&tx, &m)?;
-            let ppk = upsert_path(&tx, &path)?;
-            set_inode_path(&tx, ppk, fid)?;
 
             let is_file = (stat.mode() & libc::S_IFREG) != 0;
             tx.commit()?;
