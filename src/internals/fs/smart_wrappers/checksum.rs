@@ -23,6 +23,8 @@ use crate::internals::{
             ExtentStart,ExtentPK,get_extent_checksum,upsert_extent_info,
             Fid,get_inode_checksum,upsert_checksum,set_inode_checksum,
             Dev,update_inode_clean,set_multiple_inode_checksum,
+            find_reflink_candidate, bulk_upsert_extents, upsert_inode,
+            HashDataStatus,
     },
 };
 
@@ -103,19 +105,24 @@ pub fn file_digest(
     let dev = Dev::new(stat);
     let fid = Fid::new(stat);
     bulk_upsert_extents(tx, &fid, &extent_map.extents)?;
-   
+
     // check if this file is a reference link of another
     // If a reflink exists, this will implicitly check if
     // it is still valid
-    let any = find_reflink_candidate(tx, &fid)
-        .into_iter()
-        .flat_map(|paths| paths.into_iter())
-        // eventually handle deletions, but who deletes data?!?
-        .filter_map(|path| std::fs::symlink_metadata(&path).ok().map(|m| (path,m)))
-        .filter_map(|(_,m)| upsert_inode(tx, &m).ok())
-        .filter(|(fid,status)| matches!(status, HashDataStatus::Clean))
-        .map(|(fid,_))| fid)
-        .next();
+    if extent_map.all_shared() {
+        let identical_reflink = find_reflink_candidate(tx, &fid)
+            .into_iter()
+            .filter_map(|maybe_paths| maybe_paths)
+            .flat_map(|paths| paths.into_iter())
+            // eventually handle deletions, but who deletes data?!?
+            .filter_map(|path| std::fs::symlink_metadata(&path).ok().map(|m| (path,m)))
+            .filter_map(|(_,m)| upsert_inode(tx, &m).ok())
+            .filter_map(|(id,status)| matches!(status, HashDataStatus::Clean).then(|| id))
+            .collect::<BTreeSet<Fid>>();
+
+        if !identical_reflink.is_empty() {
+        }
+    }
 
     let size = stat.len() as usize;
     let mut map = if extent_hasher.will_hash() || file_hasher.will_hash() {

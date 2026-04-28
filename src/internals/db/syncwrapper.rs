@@ -67,6 +67,29 @@ impl SQLiteDB {
         }).await
     }
 
+    /*
+    /// All stat calls take a transactions to ensure the DB is fully up-to-date with the on-disk
+    /// information
+    pub async fn stat(&self, path: String) -> anyhow::Result<(Fid,Metadata,Option<HashDataStatus>)> {
+        self.access_concurrent(move |conn| -> anyhow::Result<(Fid,Metadata)> {
+            let tx = conn.transaction()?;
+
+            let stat = std::fs::symlink_metdata(&path).with_context(||path)?;
+            if fs_exists(&tx, &stat)?.not() {
+                let statfs = get_fs_info_path(&path, &stat)?;
+                insert_or_update_fs(&tx, &statfs)?;
+            }
+            let (fid, status) = upsert_inode(&tx, &m)?;
+            let ppk = upsert_path(&tx, &path)?;
+            set_inode_path(&tx, ppk, fid)?;
+
+            let is_file = (stat.mode() & libc::S_IFREG) != 0;
+            tx.commit()?;
+            (fid, m, status)
+        }
+    }
+    */
+
     pub async fn check_if_reflinked(&self, stat: Metadata, path: String) -> anyhow::Result<(FileMap,Option<HashSet<String>>)> {
         self.access_concurrent(move |conn| -> anyhow::Result<(FileMap,Option<HashSet<String>>)> {
             let tx = conn.transaction()?;

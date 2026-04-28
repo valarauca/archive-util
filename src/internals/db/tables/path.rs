@@ -20,7 +20,7 @@ impl ToSql for PathPK {
 /// Upsert a path into the database
 pub fn upsert_path(tx: &Transaction, path: &str) -> rusqlite::Result<PathPK> {
     tx.query_row(
-        "insert into path(path) values (?1) on conflict(path) do update set path = path returning path_id",
+        include_str!("../queries/upsert_path.sql"),
         (path,),
         |row| row.get::<_,PathPK>(0)
     )

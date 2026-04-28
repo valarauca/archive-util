@@ -49,7 +49,7 @@ pub fn upsert_checksum(t: &Transaction, checksum: &ChecksumData) -> rusqlite::Re
     let kind = checksum.get_checksum_id()[0] as i64;
     let data = checksum.as_ref();
     t.query_row(
-        "insert into checksum_data (kind, data) values (?1, ?2) on conflict(kind, data) do update set kind = kind returning id",
+        include_str!("../queries/upsert_checksum.sql"),
         (kind, data,),
         |row| row.get::<usize,ChecksumPK>(0)
     )

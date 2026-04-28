@@ -90,6 +90,16 @@ impl Command {
     }
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+pub enum FSKind {
+    #[value(aliases = ["f", "file"])]
+    File,
+    #[value(aliases = ["d", "dir"])]
+    Dir,
+    #[value(aliases = ["s", "sym", "symlink"])]
+    Symlink,
+}
+
 #[derive(Subcommand,Debug,Clone)]
 pub enum InternalsCommand {
     #[command(about="dumps information about the extent map")]
@@ -101,14 +111,18 @@ pub enum InternalsCommand {
     },
     Search {
         path: PathBuf,
-        #[arg(long="skip-hidden", help="skip hidden files")]
-        skip_hidden: Option<bool>,
-        #[arg(long="skip-hidden-dirs", help="skip hidden-directories")]
-        skip_hidden_dirs: Option<bool>,
-        #[arg(long="same-fs",help="do not cross filesystem boundaries")]
+        #[arg(short='t', long="type", help="skip hidden files")]
+        kind: Option<FSKind>,
+        #[arg(short='a',long="skip-hidden", default_value_t = false, help="skip hidden files & directories")]
+        skip_hidden: bool,
+        #[arg(short='x', long="same-fs",help="do not cross filesystem boundaries")]
         same_fs: Option<bool>,
-        #[arg(long="no-follow-symlinks",help="do not follow symlinks")]
+        #[arg(short='P', long="no-follow-symlinks",help="do not follow symlinks")]
         no_follow_symlinks: Option<bool>,
+        #[arg(short='n',long = "name", help="attempt to match file name", conflicts_with="regex")]
+        name: Option<String>,
+        #[arg(short='p',long= "path", help="use a regex against the path", conflicts_with="name")]
+        regex: Option<String>,
     },
     #[command(about="reflinks 2 files")]
     Reflink {
@@ -163,6 +177,9 @@ impl InternalsCommand {
                 };
                 crate::internals::fs::native_wrappers::reflink(&src,&dst)?;
                 Ok(())
+            },
+            InternalsCommand::Search { .. } => {
+                todo!("idk");
             },
             /*todo*/
             _ => Ok(())

@@ -165,28 +165,9 @@ JOIN path p
 
 /// Insert a bunch of extents into a db
 pub fn bulk_upsert_extents(tx: &Transaction, fid: &Fid, extents: &[Extent]) -> rusqlite::Result<()> {
-    const EXTENT_UPSERT_STATEMENT: &'static str =r#"insert into 
-extent(start,dev,logical_length,is_aligned,is_compressed,is_encrypted,is_shared,is_last)
-values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-on conflict (start,dev) do update set
-  logical_length = ?3,
-  is_aligned = ?4,
-  is_compressed = ?5,
-  is_encrypted = ?6,
-  is_shared = ?7,
-  is_last = ?8;
-"#;
 
-    const EXTENT_INODE_BRIDGE_STATEMENT: &'static str = r#"
-insert into extent_relationship(extent_start,dev,ino,logical_start,logical_end)
-values (?1, ?2, ?3, ?4, ?5)
-on conflict (extent_start, dev, ino) do update set
-  logical_start = ?4,
-  logical_end = ?5;
-"#;
-
-    let mut extent_upsert_statement = tx.prepare(EXTENT_UPSERT_STATEMENT)?;
-    let mut extent_relationship_stmt = tx.prepare(EXTENT_INODE_BRIDGE_STATEMENT)?;
+    let mut extent_upsert_statement = tx.prepare(include_str!("../queries/upsert_extent.sql"))?;
+    let mut extent_relationship_stmt = tx.prepare(include_str!("../queries/upsert_extent_relationship.sql"))?;
 
     let mut pks = Vec::with_capacity(extents.len());
     for e in extents {
@@ -261,15 +242,7 @@ pub fn upsert_extent_info(
     let is_last = extent.last();
 
     t.execute(
-r#"insert into extent(start,dev,logical_length,is_aligned,is_compressed,is_encrypted,is_shared,is_last)
-values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-on conflict (start,dev) do update set
-  logical_length = ?3,
-  is_aligned = ?4,
-  is_compressed = ?5,
-  is_encrypted = ?6,
-  is_shared = ?7,
-  is_last = ?8"#,
+        include_str!("../queries/upsert_extent.sql"),
         params![
             physical_start,
             fid.dev(),
@@ -283,11 +256,7 @@ on conflict (start,dev) do update set
     )?;
 
     t.execute(
-r#"insert into extent_relationship(extent_start,dev,ino,logical_start,logical_end)
-values (?1, ?2, ?3, ?4, ?5)
-on conflict (extent_start, dev, ino) do update set
-  logical_start = ?4,
-  logical_end = ?5"#,
+        include_str!("../queries/upsert_extent_relationship.sql"),
         params![
             physical_start,
             fid.dev(),
@@ -298,14 +267,7 @@ on conflict (extent_start, dev, ino) do update set
     )?;
 
     if !checksums.is_empty() {
-        let mut stmt = t.prepare(
-r#"insert into extent_hashes(checksum_id,extent_start,dev)
-values (?1, ?2, ?3)
-on conflict (checksum_id, extent_start, dev) do update set
-  checksum_id = ?1,
-  extent_start = ?2,
-  dev = ?3"#
-        )?;
+        let mut stmt = t.prepare(include_str!("../queries/upsert_extent_hash.sql"))?;
 
         for checksum in checksums {
             let checksum_pk = upsert_checksum(t, checksum)?;

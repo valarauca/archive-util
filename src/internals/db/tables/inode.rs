@@ -75,42 +75,7 @@ pub fn upsert_inode<M: MetadataExt>(tx: &Transaction, metadata: &M) -> rusqlite:
     let is_file = (mode & libc::S_IFREG) != 0;
 
     let status = tx.query_row(
-r#"insert into inode(ino,dev,nlink,uid,gid,size,is_dir,is_file,is_symlink,atime,ctime,mtime,hash_data_dirty)
-values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 2)
-on conflict (ino,dev) do update set
-  nlink = ?3,
-  uid = ?4,
-  gid = ?5,
-  size = ?6,
-  is_dir = ?7,
-  is_file = ?8,
-  is_symlink = ?9,
-  atime = ?10,
-  ctime = ?11,
-  mtime = ?12,
-  hash_data_dirty = CASE
-    WHEN hash_data_dirty = 1 OR hash_data_dirty = 2 THEN
-      hash_data_dirty
-    ELSE
-      CASE
-        WHEN size = ?6 AND mtime = ?12 AND ctime = ?11 AND is_file = ?8 AND is_dir = ?7 THEN
-          hash_data_dirty
-        ELSE
-          CASE
-            WHEN EXISTS (
-              SELECT 1 FROM extent_relationship
-              WHERE extent_relationship.ino = ?1 AND extent_relationship.dev = ?2
-              LIMIT 1
-            ) OR EXISTS (
-              SELECT 1 FROM file_hashes
-              WHERE file_hashes.ino = ?1 AND file_hashes.dev = ?2
-              LIMIT 1
-            ) THEN 1
-            ELSE 2
-          END
-      END
-  END
-returning hash_data_dirty"#,
+        include_str!("../queries/upsert_inode.sql"),
         params![
             metadata.ino() as i64,
             metadata.dev() as i64,
@@ -137,20 +102,7 @@ returning hash_data_dirty"#,
 /// - If no hashes exist, marks NotPresent (2)
 pub fn update_inode_clean(tx: &Transaction, fid: Fid) -> rusqlite::Result<()> {
     tx.execute(
-r#"UPDATE inode
-SET hash_data_dirty = CASE
-      WHEN EXISTS (
-        SELECT 1 FROM extent_relationship
-        WHERE extent_relationship.ino = ?1 AND extent_relationship.dev = ?2
-        LIMIT 1
-      ) OR EXISTS (
-        SELECT 1 FROM file_hashes
-        WHERE file_hashes.ino = ?1 AND file_hashes.dev = ?2
-        LIMIT 1
-      ) THEN 0
-      ELSE 2
-    END
-WHERE ino = ?1 AND dev = ?2"#,
+        include_str!("../queries/set_inode_clean.sql"),
         params![fid.ino(), fid.dev()]
     )?;
     Ok(())
@@ -183,12 +135,7 @@ pub fn set_multiple_inode_checksum(tx: &Transaction, fid: Fid, checksums: &[Chec
 /// Return inode checksum if it exists
 pub fn get_inode_checksum(tx: &Transaction, fid: Fid,kind: ChecksumName) -> rusqlite::Result<Option<ChecksumData>> {
     tx.query_row(
-r#"SELECT c.data, c.kind
-FROM file_hashes AS f
-JOIN checksum_data AS c ON c.id = f.checksum_id
-WHERE f.dev = ?1
-  AND f.ino = ?2
-  AND c.kind = ?3"#,
+        include_str!("../queries/get_inode_checksum.sql"),
         (fid.dev(), fid.ino(), kind as i64),
         |row| {
             let name = row.get::<_,ChecksumName>(1)?;
@@ -200,12 +147,7 @@ WHERE f.dev = ?1
 /// Link an inode and its checksum
 pub fn set_inode_checksum(tx: &Transaction, ppk: ChecksumPK, fid: Fid) -> rusqlite::Result<()> {
     tx.execute(
-r#"insert into file_hashes(checksum_id,dev,ino)
-values (?1, ?2, ?3)
-on conflict (checksum_id, dev, ino) do update set
-checksum_id = ?1,
-dev = ?2,
-ino = ?3"#,
+        include_str!("../queries/set_inode_checksum.sql"),
         (ppk, fid.dev(), fid.ino())
     )?;
     Ok(())
@@ -214,12 +156,7 @@ ino = ?3"#,
 /// Link an Inode and its path
 pub fn set_inode_path(tx: &Transaction, cpk: PathPK, fid: Fid) -> rusqlite::Result<()> {
     tx.execute(
-r#"insert into path_inode_relationship(path_id, dev, ino)
-values (?1, ?2, ?3)
-on conflict (path_id, dev, ino) do update set
-path_id = ?1,
-dev = ?2,
-ino = ?3"#,
+        include_str!("../queries/set_inode_path.sql"),
         (cpk, fid.dev(), fid.ino())
     )?;
     Ok(())

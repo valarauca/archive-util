@@ -5,13 +5,12 @@ create table IF NOT EXISTS fs (
   dev integer not null primary key,
   magic integer not null,
   block_size integer not null,
-  blocks_used integer not null,
-  blocks_free integer not null,
-  blocks_total integer not null,
-  inodes_used integer not null,
-  inodes_free integer not null,
   supports_reflink integer not null check (supports_reflink in (0,1)),
+  supports_copy_file_range integer not null check (supports_copy_file_range in (0,1)),
+  supports_fiemap integer not null check (supports_fiemap in (0,1)),
   supports_fieclone integer not null check (supports_fieclone in (0,1)),
+  is_read_only integer not null default 0 check (is_read_only in (0,1)),
+  is_mounted integer not null default 1 check (is_mounted in (0,1)),
   flags integer not null
 );
 
@@ -35,7 +34,6 @@ CREATE TABLE IF NOT EXISTS inode (
 CREATE INDEX IF NOT EXISTS inode_number_lookup ON inode(ino);
 CREATE INDEX IF NOT EXISTS ino_size_lookup ON inode(size);
 CREATE INDEX IF NOT EXISTS ino_dev on inode(dev);
-CREATE INDEX IF NOT EXISTS inode_reflink_candidate on inode(dev, size, extent_count);
 
 -- Purely stores path information
 CREATE TABLE IF NOT EXISTS path (
@@ -95,7 +93,7 @@ create index if not exists extent_relationship_inode_dev on extent_relationship(
 -- find extents for duplication
 create index if not exists extent_hashes_loop_by_start_dev on extent_relationship(extent_start,dev);
 -- order extents when finding duplicates
-CREATE INDEX IF NOT EXISTS extent_relationship_seq ON extent_relationship(dev, seq_id);
+CREATE INDEX IF NOT EXISTS extent_relationship_seq ON extent_relationship(dev, sequence_id);
 
 
 create table if not exists checksum_data (
@@ -207,4 +205,34 @@ BEGIN
         SELECT 1 FROM path_inode_relationship
         WHERE path_id = OLD.path_id
     );
+END;
+
+-- clean sub trees when a directory inode is removed
+CREATE TRIGGER IF NOT EXISTS cleanup_path_subtree_on_delete
+AFTER DELETE ON path
+WHEN EXISTS (
+    SELECT 1 FROM path_inode_relationship pir
+    JOIN inode i ON i.ino = pir.ino AND i.dev = pir.dev
+    WHERE pir.path_id = OLD.path_id AND i.is_dir = 1
+)
+BEGIN
+    DELETE FROM path WHERE path LIKE OLD.path || '/%';
+END;
+
+-- Unique weird condition where a directory becomes a file
+CREATE TRIGGER IF NOT EXISTS cleanup_children_on_dir_to_file
+AFTER UPDATE ON inode
+WHEN OLD.is_dir = 1 AND NEW.is_dir = 0
+BEGIN
+    DELETE FROM path
+    WHERE path_id IN (
+        SELECT pir.path_id FROM path_inode_relationship pir
+        JOIN path p ON p.path_id = pir.path_id
+        WHERE pir.ino = NEW.ino AND pir.dev = NEW.dev
+    ) AND path LIKE (
+        SELECT p.path FROM path p
+        JOIN path_inode_relationship pir ON pir.path_id = p.path_id
+        WHERE pir.ino = NEW.ino AND pir.dev = NEW.dev
+        LIMIT 1
+    ) || '/%';
 END;
