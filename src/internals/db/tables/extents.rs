@@ -486,18 +486,7 @@ mod tests {
     }
 
     fn insert_test_fs(tx: &Transaction, dev: u64) -> rusqlite::Result<()> {
-        let statfs = StatFS {
-            dev: Dev(dev),
-            magic: FSMagic::Ext4,
-            block_size: 4096,
-            blocks_used: 1000,
-            blocks_free: 500,
-            inodes_used: 100,
-            inodes_free: 50,
-            flags: 0,
-            supports_reflink: false,
-            supports_fieclone: false,
-        };
+        let statfs = StatFS::test_data(dev);
         insert_or_update_fs(tx, &statfs)
     }
 
@@ -517,7 +506,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(1000, 0..4096, 4096);
@@ -536,7 +524,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(2000, 0..4096, 4096);
@@ -558,7 +545,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(3000, 0..4096, 4096);
@@ -580,7 +566,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(4000, 0..4096, 4096);
@@ -606,7 +591,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(5000, 0..4096, 4096);
@@ -633,7 +617,6 @@ mod tests {
 
         let meta1 = mock_file(1, 100, 4096);
         let meta2 = mock_file(2, 100, 4096);
-        let now = now();
         let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
         let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
@@ -664,7 +647,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(7000, 0..4096, 4096);
@@ -691,7 +673,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(8000, 0..4096, 4096);
@@ -728,7 +709,6 @@ mod tests {
 
         let meta1 = mock_file(1, 100, 4096);
         let meta2 = mock_file(2, 100, 4096);
-        let now = now();
         let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
         let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
@@ -768,7 +748,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(11000, 0..4096, 4096);
@@ -788,7 +767,6 @@ mod tests {
 
         let meta1 = mock_file(1, 100, 4096);
         let meta2 = mock_file(2, 100, 8192);
-        let now = now();
         let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
         let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
@@ -818,7 +796,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(14000, 0..4096, 4096);
@@ -850,7 +827,6 @@ mod tests {
 
         let meta1 = mock_file(1, 100, 4096);
         let meta2 = mock_file(2, 100, 4096);
-        let now = now();
         let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
         let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
@@ -883,7 +859,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(16000, 0..4096, 4096);
@@ -908,7 +883,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = Extent {
@@ -935,7 +909,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = Extent {
@@ -962,7 +935,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = Extent {
@@ -990,7 +962,6 @@ mod tests {
 
         let meta1 = mock_file(1, 100, 8192);
         let meta2 = mock_file(2, 100, 4096);
-        let now = now();
         let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
         let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
@@ -1022,7 +993,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent_initial = mock_extent(21000, 0..4096, 4096);
@@ -1060,7 +1030,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent_aligned = mock_extent(22000, 0..4096, 4096);
@@ -1098,7 +1067,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent_not_last = mock_extent(24000, 0..4096, 4096);
@@ -1134,7 +1102,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(26000, 0..4096, 4096);
@@ -1170,7 +1137,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(27000, 0..4096, 4096);
@@ -1189,7 +1155,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let path_pk = upsert_path(&tx, "/test/self.txt").unwrap();
@@ -1220,7 +1185,6 @@ mod tests {
         let mut meta_newer = mock_file(3, 100, 4096);
         meta_newer.ctime = 3000000000;
 
-        let now = now();
         let (fid_old, _) = upsert_inode(&tx, &meta_old).unwrap();
         let (fid_new, _) = upsert_inode(&tx, &meta_new).unwrap();
         let (fid_newer, _) = upsert_inode(&tx, &meta_newer).unwrap();
@@ -1273,7 +1237,6 @@ mod tests {
 
         let meta1 = mock_file(1, 100, 4096);
         let meta2 = mock_file(2, 100, 4096);
-        let now = now();
         let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
         let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
@@ -1320,7 +1283,6 @@ mod tests {
 
         let meta1 = mock_file(1, 100, 4096);
         let meta2 = mock_file(2, 100, 4096);
-        let now = now();
         let (fid1, _) = upsert_inode(&tx, &meta1).unwrap();
         let (fid2, _) = upsert_inode(&tx, &meta2).unwrap();
 
@@ -1350,7 +1312,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(37000, 0..4096, 4096);
@@ -1374,7 +1335,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 4096);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let extent = mock_extent(38000, 0..4096, 4096);

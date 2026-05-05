@@ -30,6 +30,28 @@ pub enum FSMagic {
     Unknown(i64),
 }
 
+impl FSMagic {
+
+    /// represents "about" the state of the world around linux v7.0
+    pub fn supports_copy_file_range(&self) -> bool {
+        matches!(self, Self::Btrfs | Self::Zfs | Self::Xfs | Self::Ext4 | Self::Jfs )
+    }
+
+    /// These are 'assumptions' most main-line linux file systems
+    /// do support this, or will return "some manner" of useful data.
+    pub fn supports_fiemap(&self) -> bool {
+        matches!(self, Self::Btrfs | Self::Zfs | Self::Xfs | Self::Ext4 | Self::Jfs | Self::Exfat )
+    }
+
+    /// As of linux v7.0 only 3 FS "actually" support these operations.
+    ///
+    /// fieclone is the same interface as `reflink`. Just people at different
+    /// levels of abstraction use different terms
+    pub fn supports_fieclone(&self) -> bool {
+        matches!(self, Self::Btrfs | Self::Zfs | Self::Xfs )
+    }
+}
+
 impl From<i64> for FSMagic {
     fn from(x: i64) -> Self {
         match x {
@@ -115,31 +137,52 @@ pub struct StatFS {
     pub dev: Dev,
     pub magic: FSMagic,
 	pub block_size: isize,
-	pub blocks_used: isize,
-	pub blocks_free: isize,
-	pub inodes_used: isize,
-	pub inodes_free: isize,
-	pub flags: isize,
-	pub supports_reflink: bool,
+    pub supports_copy_file_range: bool,
+    pub supports_fiemap: bool,
 	pub supports_fieclone: bool,
+    pub is_read_only: bool,
+    pub is_mounted: bool,
+    pub flags: isize,
 }
 impl StatFS {
 	/// Construct an internal statsfs structure.
     #[cfg(target_pointer_width = "64")]
-	pub fn new<M: MetadataExt>(metadata: &M, stats: &libc::statfs64, reflink: bool, fieclone: bool) -> Self {
+	pub fn new<M: MetadataExt>(metadata: &M, stats: &libc::statfs64) -> Self {
+
+        // check if read only
+        let is_read_only = 0 != stats.f_flags & libc::ST_RDONLY as i64;
+        let magic = FSMagic::from(stats.f_type);
+
 		Self {
 			dev: Dev::new(metadata),
-			magic: FSMagic::from(stats.f_type),
+			magic,
 			block_size: stats.f_bsize as isize,
-			blocks_free: stats.f_bfree as isize,
-			blocks_used: stats.f_blocks as isize,
-			inodes_used: stats.f_files as isize,
-			inodes_free: stats.f_ffree as isize,
+            supports_copy_file_range: magic.supports_copy_file_range(),
+			supports_fiemap: magic.supports_fiemap(),
+			supports_fieclone: magic.supports_fieclone(),
+            is_read_only,
 			flags: stats.f_flags as isize,
-			supports_reflink: reflink,
-			supports_fieclone: fieclone,
+            // statfs64 call will fail if this is not true
+            is_mounted: true,
 		}
 	}
+
+    /// Exists to provide tests data
+    /// TODO: actually replicate a real fsstat flags call
+    #[allow(dead_code)]
+    pub(crate) fn test_data(dev: u64) -> StatFS {
+        Self {
+			dev: Dev(dev),
+			magic: FSMagic::Btrfs,
+			block_size: 4096,
+            supports_copy_file_range: true,
+            supports_fiemap: true,
+            supports_fieclone: true,
+            is_read_only: false,
+            is_mounted: true,
+            flags: 0,
+        }
+    }
 }
 
 
@@ -150,7 +193,7 @@ pub fn fs_exists<M: MetadataExt>(t: &Transaction, metadata: &M) -> Result<bool> 
 
 /// Check if a file system supports reflink
 pub fn supports_reflink(t: &Transaction, dev: &Dev) -> Result<Option<bool>> {
-    t.query_row("select supports_reflink from fs where dev = ?1",(dev,),|r| Ok(r.get::<_,bool>(0)?)).optional()
+    t.query_row("select supports_copy_file_range from fs where dev = ?1",(dev,),|r| Ok(r.get::<_,bool>(0)?)).optional()
 }
 
 /// Check if a file system support fieclone (extent deduplication)
@@ -166,14 +209,12 @@ pub fn insert_or_update_fs(t: &Transaction, statfs: &StatFS) -> Result<()> {
 			&statfs.dev,
 			&statfs.magic,
 			&statfs.block_size,
-			0isize,
-			&statfs.blocks_free,
-			&statfs.blocks_used,
-			&statfs.inodes_used,
-			&statfs.inodes_free,
-			&statfs.supports_reflink,
-			&statfs.supports_fieclone,
-			&statfs.flags,
+            &statfs.supports_copy_file_range,
+            &statfs.supports_fiemap,
+            &statfs.supports_fieclone,
+            &statfs.is_read_only,
+            &statfs.is_mounted,
+            &statfs.flags,
            )
 	)?;
 	Ok(())
@@ -195,18 +236,7 @@ mod tests {
 		let conn = setup_db();
 		let tx = conn.unchecked_transaction().unwrap();
 
-		let statfs = StatFS {
-			dev: Dev(123),
-			magic: FSMagic::Ext4,
-			block_size: 4096,
-			blocks_used: 1000,
-			blocks_free: 500,
-			inodes_used: 100,
-			inodes_free: 50,
-			flags: 0,
-			supports_reflink: true,
-			supports_fieclone: false,
-		};
+		let statfs = StatFS::test_data(123);
 
 		insert_or_update_fs(&tx, &statfs).unwrap();
 
@@ -224,51 +254,28 @@ mod tests {
 		let conn = setup_db();
 		let tx = conn.unchecked_transaction().unwrap();
 
-		let statfs1 = StatFS {
-			dev: Dev(123),
-			magic: FSMagic::Ext4,
-			block_size: 4096,
-			blocks_used: 1000,
-			blocks_free: 500,
-			inodes_used: 100,
-			inodes_free: 50,
-			flags: 0,
-			supports_reflink: true,
-			supports_fieclone: false,
-		};
+		let mut statfs = StatFS::test_data(123);
+		insert_or_update_fs(&tx, &statfs).unwrap();
 
-		insert_or_update_fs(&tx, &statfs1).unwrap();
+		statfs.is_read_only = true;
 
-		let statfs2 = StatFS {
-			dev: Dev(123),
-			magic: FSMagic::Ext4,
-			block_size: 4096,
-			blocks_used: 2000,
-			blocks_free: 1500,
-			inodes_used: 200,
-			inodes_free: 150,
-			flags: 1,
-			supports_reflink: false,
-			supports_fieclone: true,
-		};
-
-		insert_or_update_fs(&tx, &statfs2).unwrap();
+		insert_or_update_fs(&tx, &statfs).unwrap();
 
 		let count: i64 = tx.query_row(
 			"select count(*) from fs where dev = ?1",
-			params![&statfs2.dev],
+			params![&statfs.dev],
 			|row| row.get(0),
 		).unwrap();
 
 		assert_eq!(count, 1);
 
-		let blocks_total: i64 = tx.query_row(
-			"select blocks_total from fs where dev = ?1",
-			params![&statfs2.dev],
+		let is_read_only: bool = tx.query_row(
+			"select is_read_only from fs where dev = ?1",
+			params![&statfs.dev],
 			|row| row.get(0),
 		).unwrap();
 
-		assert_eq!(blocks_total, 2000);
+		assert_eq!(is_read_only, true);
 	}
 
 	#[test]
@@ -276,31 +283,8 @@ mod tests {
 		let conn = setup_db();
 		let tx = conn.unchecked_transaction().unwrap();
 
-		let statfs1 = StatFS {
-			dev: Dev(123),
-			magic: FSMagic::Ext4,
-			block_size: 4096,
-			blocks_used: 1000,
-			blocks_free: 500,
-			inodes_used: 100,
-			inodes_free: 50,
-			flags: 0,
-			supports_reflink: true,
-			supports_fieclone: false,
-		};
-
-		let statfs2 = StatFS {
-			dev: Dev(456),
-			magic: FSMagic::Xfs,
-			block_size: 4096,
-			blocks_used: 2000,
-			blocks_free: 1000,
-			inodes_used: 200,
-			inodes_free: 100,
-			flags: 0,
-			supports_reflink: false,
-			supports_fieclone: true,
-		};
+		let statfs1 = StatFS::test_data(123);
+		let statfs2 = StatFS::test_data(456);
 
 		insert_or_update_fs(&tx, &statfs1).unwrap();
 		insert_or_update_fs(&tx, &statfs2).unwrap();

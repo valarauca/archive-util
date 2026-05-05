@@ -269,18 +269,7 @@ mod tests {
     }
 
     fn insert_test_fs(tx: &Transaction, dev: u64) -> rusqlite::Result<()> {
-        let statfs = StatFS {
-            dev: Dev(dev),
-            magic: FSMagic::Ext4,
-            block_size: 4096,
-            blocks_used: 1000,
-            blocks_free: 500,
-            inodes_used: 100,
-            inodes_free: 50,
-            flags: 0,
-            supports_reflink: false,
-            supports_fieclone: false,
-        };
+        let statfs = StatFS::test_data(dev);
         insert_or_update_fs(tx, &statfs)
     }
 
@@ -291,7 +280,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, status) = upsert_inode(&tx, &meta).unwrap();
 
         assert_eq!(fid.ino().0, 1);
@@ -306,12 +294,10 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta1 = mock_file(1, 100, 1024);
-        let now = now();
         let (_, status1) = upsert_inode(&tx, &meta1).unwrap();
         assert_eq!(status1, HashDataStatus::NotPresent);
 
         let meta2 = mock_file(1, 100, 2048);
-        let later = datetime_to_packed(now.to_chrono().checked_add_signed(chrono::Duration::seconds(1000)).unwrap()).unwrap();
         let (_, status2) = upsert_inode(&tx, &meta2).unwrap();
         assert_eq!(status2, HashDataStatus::NotPresent);
     }
@@ -323,7 +309,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let path_pk = upsert_path(&tx, "/home/test/file.txt").unwrap();
@@ -345,7 +330,6 @@ mod tests {
 
         let mut meta = mock_file(1, 100, 1024);
         meta.nlink = 2;
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let path1_pk = upsert_path(&tx, "/home/test/file1.txt").unwrap();
@@ -369,7 +353,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -391,7 +374,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -412,7 +394,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -432,7 +413,6 @@ mod tests {
         let path1_pk = upsert_path(&tx, "/home/test/file1.txt").unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         set_inode_path(&tx, path1_pk, fid).unwrap();
@@ -461,7 +441,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let path_pk = upsert_path(&tx, "/home/test/file.txt").unwrap();
@@ -495,7 +474,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let xxhash = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -523,7 +501,6 @@ mod tests {
 
         let dir_meta = mock_dir(1, 100);
         let file_meta = mock_file(2, 100, 1024);
-        let now = now();
 
         let (dir_fid, _) = upsert_inode(&tx, &dir_meta).unwrap();
         let (file_fid, _) = upsert_inode(&tx, &file_meta).unwrap();
@@ -550,7 +527,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (_, status) = upsert_inode(&tx, &meta).unwrap();
 
         assert_eq!(status, HashDataStatus::NotPresent);
@@ -563,7 +539,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta1 = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta1).unwrap();
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -575,7 +550,6 @@ mod tests {
         let mut meta2 = meta1.clone();
         meta2.size = 2048;
         meta2.mtime = 3000000000;
-        let later = datetime_to_packed(now.to_chrono().checked_add_signed(chrono::Duration::seconds(1000)).unwrap()).unwrap();
         let (_, status) = upsert_inode(&tx, &meta2).unwrap();
 
         assert_eq!(status, HashDataStatus::Dirty);
@@ -588,7 +562,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -597,7 +570,6 @@ mod tests {
 
         update_inode_clean(&tx, fid).unwrap();
 
-        let later = datetime_to_packed(now.to_chrono().checked_add_signed(chrono::Duration::seconds(1000)).unwrap()).unwrap();
         let (_, status) = upsert_inode(&tx, &meta).unwrap();
 
         assert_eq!(status, HashDataStatus::Clean);
@@ -610,7 +582,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -634,13 +605,11 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta1 = mock_file(1, 100, 1024);
-        let now = now();
         let (_, status1) = upsert_inode(&tx, &meta1).unwrap();
         assert_eq!(status1, HashDataStatus::NotPresent);
 
         let mut meta2 = meta1.clone();
         meta2.size = 2048;
-        let later = datetime_to_packed(now.to_chrono().checked_add_signed(chrono::Duration::seconds(1000)).unwrap()).unwrap();
         let (_, status2) = upsert_inode(&tx, &meta2).unwrap();
         assert_eq!(status2, HashDataStatus::NotPresent);
     }
@@ -652,7 +621,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         update_inode_clean(&tx, fid).unwrap();
@@ -672,7 +640,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta1 = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta1).unwrap();
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -683,13 +650,11 @@ mod tests {
 
         let mut meta2 = meta1.clone();
         meta2.size = 2048;
-        let later1 = datetime_to_packed(now.to_chrono().checked_add_signed(chrono::Duration::seconds(1000)).unwrap()).unwrap();
         let (_, status1) = upsert_inode(&tx, &meta2).unwrap();
         assert_eq!(status1, HashDataStatus::Dirty);
 
         let mut meta3 = meta2.clone();
         meta3.size = 4096;
-        let later2 = datetime_to_packed(now.to_chrono().checked_add_signed(chrono::Duration::seconds(2000)).unwrap()).unwrap();
         let (_, status2) = upsert_inode(&tx, &meta3).unwrap();
         assert_eq!(status2, HashDataStatus::Dirty);
     }
@@ -701,7 +666,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let checksum = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -717,7 +681,6 @@ mod tests {
 
         let mut meta2 = meta.clone();
         meta2.size = 2048;
-        let later = datetime_to_packed(now.to_chrono().checked_add_days(chrono::Days::new(5)).unwrap()).unwrap();
         let (_, status) = upsert_inode(&tx, &meta2).unwrap();
         assert_eq!(status, HashDataStatus::NotPresent);
     }
@@ -748,7 +711,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let stored_mtime = meta.packed_mtime().unwrap();
@@ -764,7 +726,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let stored_mtime = meta.packed_mtime().unwrap();
@@ -781,7 +742,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let stored_mtime = meta.packed_mtime().unwrap();
@@ -810,7 +770,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let expected_xxhash = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -829,7 +788,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let result = get_inode_checksum(&tx, fid, ChecksumName::XXHash64).unwrap();
@@ -843,7 +801,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let xxhash = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -871,7 +828,6 @@ mod tests {
         insert_test_fs(&tx, 100).unwrap();
 
         let meta = mock_file(1, 100, 1024);
-        let now = now();
         let (fid, _) = upsert_inode(&tx, &meta).unwrap();
 
         let expected_xxhash = ChecksumData::XXHash64([1, 2, 3, 4, 5, 6, 7, 8]);

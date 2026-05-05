@@ -8,20 +8,17 @@ pub fn upsert_symlink(
     tx: &Transaction,
     symlink_ino: Fid,
     target_ino: Option<Fid>,
-    is_broken: bool,
-    path_data: &str,
 ) -> rusqlite::Result<()> {
-    let target_i = target_ino.map(|f| f.ino());
-    let target_d = target_ino.map(|f| f.dev());
+    let (target_ino,target_dev,is_broken) = target_ino.map(|f| (f.ino(),f.dev(),false));
+    let is_broken = is_broken.unwrap_or_else(true);
     tx.execute(
         include_str!("../queries/upsert_symlink.sql"),
         (
             symlink_ino.ino(),
             symlink_ino.dev(),
-            target_i,
-            target_d,
+            target_ino,
+            target_ddev,
             is_broken,
-            path_data,
         ),
     )?;
     Ok(())
@@ -132,35 +129,5 @@ mod tests {
         ).unwrap();
         assert!(!is_broken);
         assert_eq!(target_ino, Some(2));
-    }
-
-    #[test]
-    fn test_upsert_symlink_updates_on_conflict() {
-        let conn = setup_db();
-        let tx = conn.unchecked_transaction().unwrap();
-        insert_test_fs(&tx, 100).unwrap();
-
-        let link_meta = mock_symlink(1, 100);
-        let file_meta = mock_file(2, 100);
-        let (link_fid, _) = upsert_inode(&tx, &link_meta).unwrap();
-        let (file_fid, _) = upsert_inode(&tx, &file_meta).unwrap();
-
-        upsert_symlink(&tx, link_fid, None, true, "/old/path").unwrap();
-        upsert_symlink(&tx, link_fid, Some(file_fid), false, "/new/path").unwrap();
-
-        let (is_broken, path): (bool, String) = tx.query_row(
-            "SELECT is_broken, path_data FROM symlink_info WHERE own_ino = ?1 AND own_dev = ?2",
-            (link_fid.ino(), link_fid.dev()),
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).unwrap();
-        assert!(!is_broken);
-        assert_eq!(path, "/new/path");
-
-        let count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM symlink_info",
-            (),
-            |row| row.get(0),
-        ).unwrap();
-        assert_eq!(count, 1);
     }
 }

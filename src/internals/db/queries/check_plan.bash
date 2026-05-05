@@ -6,5 +6,8 @@ declare QUERY="$(cat "${1}")"
 /usr/bin/sqlite3 ":memory:" <<EOF
 .read "$SCHEMA"
 EXPLAIN QUERY PLAN
-$QUERY
+$QUERY;
 EOF
+declare -i rc=$?
+echo $?
+exit $rc

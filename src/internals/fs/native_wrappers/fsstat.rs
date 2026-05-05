@@ -22,12 +22,7 @@ pub fn get_fs_info_path<M: MetadataExt>(path: &str, metadata: &M) -> io::Result<
         }
     }
 
-    let mut info = StatFS::new(metadata, &data, false, false);
-    // TODO: if XFS manually test if it was mounted as with reflinking enabled
-    let is_btrfs = matches!(info.magic, FSMagic::Btrfs);
-    info.supports_reflink = is_btrfs;
-    info.supports_fieclone = is_btrfs;
-    Ok(info)
+    Ok(StatFS::new(metadata, &data))
 }
 
 pub fn get_fs_info(file: &File) -> io::Result<StatFS> {
@@ -43,12 +38,5 @@ pub fn get_fs_info(file: &File) -> io::Result<StatFS> {
     }
 
     let m = file.metadata()?;
-    let mut info = StatFS::new(&m, &data, false, false);
-
-    // TODO: if XFS manually test if it was mounted as with reflinking enabled
-    let is_btrfs = matches!(info.magic, FSMagic::Btrfs);
-    info.supports_reflink = is_btrfs;
-    info.supports_fieclone = is_btrfs;
-
-    Ok(info)
+    Ok(StatFS::new(&m, &data))
 }

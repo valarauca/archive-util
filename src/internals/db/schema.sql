@@ -5,7 +5,6 @@ create table IF NOT EXISTS fs (
   dev integer not null primary key,
   magic integer not null,
   block_size integer not null,
-  supports_reflink integer not null check (supports_reflink in (0,1)),
   supports_copy_file_range integer not null check (supports_copy_file_range in (0,1)),
   supports_fiemap integer not null check (supports_fiemap in (0,1)),
   supports_fieclone integer not null check (supports_fieclone in (0,1)),
@@ -130,7 +129,6 @@ create table if not exists symlink_info (
     target_ino integer null,
     target_dev integer null references fs(dev),
     is_broken integer not null check (is_broken in (0,1)),
-    path_data text not null,
     foreign key (own_ino,own_dev) references inode(ino,dev) on delete cascade,
     foreign key (target_ino,target_dev) REFERENCES inode(ino,dev) on delete set NULL,
     primary key (own_ino,own_dev)
